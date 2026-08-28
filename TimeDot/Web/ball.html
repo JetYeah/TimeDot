@@ -98,6 +98,9 @@
   // ---- 交互:JS 侧捕获鼠标,转发给 C# 驱动窗口移动 ----
   var dragging = false;
   var lastMovePost = 0;
+  var moved = false;        // 本次按下是否发生位移(区分点击与拖拽)
+  var downX = 0, downY = 0;
+  var lastClickAt = 0;      // 上次单击时间,350ms 内再击视为双击(快捷回复)
 
   // 唤醒:重置 idle 计时;若正睡着('00')则恢复宿主状态表情
   function wake() {
@@ -111,6 +114,8 @@
     if (e.button !== 0) return;
     wake();
     dragging = true;
+    moved = false;
+    downX = e.clientX; downY = e.clientY;
     try { container.setPointerCapture(e.pointerId); } catch (err) {}
     post({ type: 'dragstart' });
     e.preventDefault();
@@ -129,6 +134,8 @@
     );
 
     if (dragging) {
+      // 位移超阈值(与 C# DragThreshold 同量级)记为拖拽,不再是点击
+      if (!moved && Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 4) moved = true;
       // 拖拽中:高频转发(8ms 节流),C# 用光标绝对坐标驱动窗口
       if (now - lastMovePost > 8) {
         lastMovePost = now;
@@ -146,6 +153,16 @@
     if (e.button !== 0 || !dragging) return;
     dragging = false;
     try { container.releasePointerCapture(e.pointerId); } catch (err) {}
+    if (!moved) {
+      // 未移动 → 点击;350ms 内连击两次 → 双击(换出快捷回复面板)
+      var now = performance.now();
+      if (now - lastClickAt < 350) {
+        lastClickAt = 0;
+        post({ type: 'dblclick' });
+        return;
+      }
+      lastClickAt = now;
+    }
     post({ type: 'dragend' }); // C# 侧判断位移:没移动 → 点击展开/收起
   });
 

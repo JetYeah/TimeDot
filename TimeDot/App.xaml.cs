@@ -40,13 +40,15 @@ public partial class App : Application
 
         _store = new RecordStore();
         _store.LoadConfig();
+        var quick = new QuickReplyStore(); // 快捷回复独立于工时记录,存 quickreplies.json
+        var todo = new TodoStore();         // 待办独立存储,存 todos.json
 
         // 关机/注销/进程退出时同步落盘,兜住 400ms 防抖窗口内的最后一批变更
         SessionEnding += (s, ev) => { try { _store?.SaveNow(); _store?.SaveConfig(); } catch { } };
         AppDomain.CurrentDomain.ProcessExit += (s, ev) => { try { _store?.SaveNow(); } catch { } };
         Exit += (s, ev) => { try { _store?.SaveNow(); } catch { } };
 
-        var win = new MainWindow(_store);
+        var win = new MainWindow(_store, quick, todo);
         if (e.Args.Contains("--expanded", StringComparer.OrdinalIgnoreCase))
             win.DebugShowExpanded();
         win.Show();

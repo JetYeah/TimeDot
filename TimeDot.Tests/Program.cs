@@ -230,6 +230,87 @@ internal static class Program
         s11.LoadConfig();
         Check(s11.Config.BallX == 123 && s11.Config.DockSide == "left", "配置往返");
 
+        // ---------- 快捷回复 ----------
+        var qdir = TempDir();
+        var qs = new QuickReplyStore(qdir);
+        Check(qs.Items.Count == 0, "快捷回复初始为空");
+        var q1 = qs.Add("  稍后回复您  ");
+        Check(q1 != null && qs.Items[0].Text == "稍后回复您", "添加时去首尾空白");
+        Check(qs.Add("稍后回复您") == null && qs.Items.Count == 1, "同文重复添加被拒绝");
+        qs.Add("会议中,请留言");
+        qs.Remove(q1!.Id);
+        Check(qs.Items.Count == 1 && qs.Items[0].Text == "会议中,请留言", "按 Id 删除");
+        Check(qs.Remove("不存在") == false, "删除不存在的 Id 返回 false");
+        var qs2 = new QuickReplyStore(qdir);
+        Check(qs2.Items.Count == 1 && qs2.Items[0].Text == "会议中,请留言", "重启后快捷回复恢复(含中文)");
+        File.WriteAllText(Path.Combine(qdir, "quickreplies.json"), "{ 坏数据");
+        var qs3 = new QuickReplyStore(qdir);
+        Check(qs3.Items.Count == 0, "文件损坏时静默从空开始");
+
+        // ---------- 待办 ----------
+        var tdir = TempDir();
+        var ts = new TodoStore(tdir);
+        Check(ts.Items.Count == 0, "待办初始为空");
+        var t1 = ts.Add("  写周报  ");
+        Check(t1 != null && ts.Items[0].Text == "写周报", "待办添加去空白");
+        ts.Add("修复登录 bug");
+        ts.Add("准备评审材料");
+        Check(ts.Items.Count(t => !t.Done) == 3, "三项未完成");
+        ts.Toggle(t1!.Id);
+        Check(ts.Items[0].Text == "准备评审材料" && ts.Items[^1].Text == "写周报"
+              && ts.Items[^1].Done, "完成后置尾且记 DoneAt");
+        ts.Toggle(t1.Id);
+        Check(ts.Items.Any(t => t.Text == "写周报" && !t.Done), "重新打开后归位未完成区");
+        ts.Remove(t1.Id);
+        Check(ts.Items.Count == 2 && ts.Items.All(t => t.Id != t1.Id), "按 Id 删除待办");
+        var t2 = ts.Add("记录创建时间");
+        Check(t2 != null && DateTime.TryParse(t2.Created, System.Globalization.CultureInfo.InvariantCulture,
+              System.Globalization.DateTimeStyles.None, out var created)
+              && Math.Abs((created - DateTime.Now).TotalMinutes) < 1, "添加即自动记录创建时间");
+        var ts2 = new TodoStore(tdir);
+        Check(ts2.Items.Count == 3 && ts2.Items[0].Done == false, "重启后待办恢复(含排序)");
+        File.WriteAllText(Path.Combine(tdir, "todos.json"), "{ 坏数据");
+        var ts3 = new TodoStore(tdir);
+        Check(ts3.Items.Count == 0, "待办文件损坏时静默从空开始");
+
+        // ---------- 手动修改总时长 ----------
+        Check(RecordStore.TryParseDuration("1:30", out var du1) && Math.Abs(du1 - 90) < 0.01, "解析 1:30 = 90s");
+        Check(RecordStore.TryParseDuration("1:30:00", out var du2) && Math.Abs(du2 - 5400) < 0.01, "解析 1:30:00 = 5400s");
+        Check(RecordStore.TryParseDuration("90m", out var du3) && Math.Abs(du3 - 5400) < 0.01, "解析 90m");
+        Check(RecordStore.TryParseDuration("1.5h", out var du4) && Math.Abs(du4 - 5400) < 0.01, "解析 1.5h");
+        Check(RecordStore.TryParseDuration("45s", out var du5) && Math.Abs(du5 - 45) < 0.01, "解析 45s");
+        Check(RecordStore.TryParseDuration("90", out var du6) && Math.Abs(du6 - 5400) < 0.01, "纯数字按分钟");
+        Check(!RecordStore.TryParseDuration("abc", out _), "非法输入被拒");
+        Check(!RecordStore.TryParseDuration("-5", out _), "负数被拒");
+        Check(!RecordStore.TryParseDuration("1:99", out _), "秒位越界被拒");
+        Check(!RecordStore.TryParseDuration("", out _), "空串被拒");
+
+        var dirAd = TempDir();
+        var sad = new RecordStore(dirAd);
+        var rad = sad.Add("P-ad", "u");
+        sad.ToggleStart(rad.Id); Thread.Sleep(1100); sad.ToggleStart(rad.Id); // 1 段 ~1s
+        Check(sad.AdjustTotal(rad.Id, 3600)
+           && Math.Abs(sad.Records[0].TotalSeconds(DateTime.Now) - 3600) < 1, "手动改为整 1h");
+        sad.ToggleStart(rad.Id);
+        Check(!sad.AdjustTotal(rad.Id, 7200), "进行中不允许修改");
+        sad.ToggleStart(rad.Id);
+        sad.ToggleStart(rad.Id); Thread.Sleep(1100); sad.ToggleStart(rad.Id); // 再来一段 ~1s
+        sad.AdjustTotal(rad.Id, 1); // 目标低于其他段(1h):最后一段压到 0
+        var radj = sad.Records.First(r => r.Id == rad.Id);
+        Check(Math.Abs(radj.Sessions[^1].ElapsedSeconds(DateTime.Now)) < 0.01
+           && Math.Abs(radj.TotalSeconds(DateTime.Now) - 3600) < 1, "目标过小时最后一段压到 0,总量保住其他段");
+        var rempty = sad.Add("P-empty", "u");
+        Check(sad.AdjustTotal(rempty.Id, 1800)
+           && Math.Abs(sad.Records.First(r => r.Id == rempty.Id).TotalSeconds(DateTime.Now) - 1800) < 1,
+           "无段记录补录 30m");
+        Check(!sad.AdjustTotal("不存在", 60) && !sad.AdjustTotal(rad.Id, 0), "非法 id / 零时长被拒");
+        sad.Dispose();
+        var sad2 = new RecordStore(dirAd);
+        Check(Math.Abs(sad2.Records.First(r => r.Id == rad.Id).TotalSeconds(DateTime.Now) - 3600) < 1
+           && Math.Abs(sad2.Records.First(r => r.Id == rempty.Id).TotalSeconds(DateTime.Now) - 1800) < 1,
+           "手动修改的时长跨重启持久");
+        sad2.Dispose();
+
         Console.WriteLine(_fail == 0 ? "\n全部通过" : $"\n{_fail} 项失败");
         Environment.ExitCode = _fail == 0 ? 0 : 1;
     }

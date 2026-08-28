@@ -34,26 +34,79 @@
                              From="0.97" To="1" Duration="0:0:0.2" EasingFunction="{StaticResource EaseOut}"/>
         </Storyboard>
 
+        <!-- 快捷回复面板(双击球唤出) -->
+        <Storyboard x:Key="QuickIn">
+            <DoubleAnimation Storyboard.TargetName="QuickCard" Storyboard.TargetProperty="Opacity"
+                             From="0" To="1" Duration="0:0:0.16" EasingFunction="{StaticResource EaseOut}"/>
+            <DoubleAnimation Storyboard.TargetName="QuickScale" Storyboard.TargetProperty="ScaleY"
+                             From="0.93" To="1" Duration="0:0:0.2" EasingFunction="{StaticResource EaseOut}"/>
+            <DoubleAnimation Storyboard.TargetName="QuickScale" Storyboard.TargetProperty="ScaleX"
+                             From="0.97" To="1" Duration="0:0:0.2" EasingFunction="{StaticResource EaseOut}"/>
+        </Storyboard>
+
+        <!-- 待办面板(环形菜单唤出) -->
+        <Storyboard x:Key="TodoIn">
+            <DoubleAnimation Storyboard.TargetName="TodoCard" Storyboard.TargetProperty="Opacity"
+                             From="0" To="1" Duration="0:0:0.16" EasingFunction="{StaticResource EaseOut}"/>
+            <DoubleAnimation Storyboard.TargetName="TodoScale" Storyboard.TargetProperty="ScaleY"
+                             From="0.93" To="1" Duration="0:0:0.2" EasingFunction="{StaticResource EaseOut}"/>
+            <DoubleAnimation Storyboard.TargetName="TodoScale" Storyboard.TargetProperty="ScaleX"
+                             From="0.97" To="1" Duration="0:0:0.2" EasingFunction="{StaticResource EaseOut}"/>
+        </Storyboard>
+
+        <!-- 环形菜单(单击球唤出,点扇区进入功能):淡入 + 从球心弹出 -->
+        <Storyboard x:Key="RadialIn">
+            <DoubleAnimation Storyboard.TargetName="RadialHost" Storyboard.TargetProperty="Opacity"
+                             From="0" To="1" Duration="0:0:0.14" EasingFunction="{StaticResource EaseOut}"/>
+            <DoubleAnimation Storyboard.TargetName="RadialScale" Storyboard.TargetProperty="ScaleX"
+                             From="0.82" To="1" Duration="0:0:0.22" EasingFunction="{StaticResource EaseOut}"/>
+            <DoubleAnimation Storyboard.TargetName="RadialScale" Storyboard.TargetProperty="ScaleY"
+                             From="0.82" To="1" Duration="0:0:0.22" EasingFunction="{StaticResource EaseOut}"/>
+        </Storyboard>
+
         <!-- 新行高亮闪现 -->
         <Storyboard x:Key="RowFlash">
             <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.85" To="0" Duration="0:0:1.1"
                              EasingFunction="{StaticResource EaseOut}"/>
         </Storyboard>
 
-        <!-- 细滚动条 -->
+        <!-- 细滚动条:珍珠在细针上 —— 12px 命中区中央一根 1px 淡针,
+             滑块是 6px 径向渐变圆珠(内容多时延展为细胶囊),与内容天然留出空隙 -->
         <Style x:Key="ThinScroll" TargetType="ScrollBar">
-            <Setter Property="Width" Value="6"/>
+            <Setter Property="Width" Value="12"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ScrollBar">
                         <Grid Background="Transparent">
+                            <!-- 细针:命中区中央一根 1px 淡墨线 -->
+                            <Rectangle Width="1" Fill="#1F26231E" HorizontalAlignment="Center"
+                                       Margin="0,2"/>
                             <Track x:Name="PART_Track" IsDirectionReversed="True">
                                 <Track.Thumb>
-                                    <Thumb>
+                                    <Thumb MinHeight="16">
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
-                                                <Border Background="#26000000" CornerRadius="3" Margin="1,2"/>
+                                                <Grid Background="Transparent">
+                                                    <!-- 珍珠:偏上高光的径向渐变圆珠;高度随内容比例延展 -->
+                                                    <Border x:Name="pearl" Width="6" CornerRadius="3" HorizontalAlignment="Center">
+                                                        <Border.Background>
+                                                            <RadialGradientBrush GradientOrigin="0.5,0.3" RadiusX="0.8" RadiusY="0.8">
+                                                                <GradientStop Color="#FFF6F2E9" Offset="0"/>
+                                                                <GradientStop Color="#FFBDB6A5" Offset="0.6"/>
+                                                                <GradientStop Color="#FF8F8776" Offset="1"/>
+                                                            </RadialGradientBrush>
+                                                        </Border.Background>
+                                                    </Border>
+                                                    <!-- 悬停:朱砂薄纱轻笼珍珠 -->
+                                                    <Border x:Name="halo" Width="6" CornerRadius="3" Background="#3DC04522"
+                                                            HorizontalAlignment="Center" Opacity="0"/>
+                                                </Grid>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="halo" Property="Opacity" Value="1"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>
@@ -66,9 +119,35 @@
             <Style.Triggers>
                 <Trigger Property="Orientation" Value="Horizontal">
                     <Setter Property="Width" Value="Auto"/>
-                    <Setter Property="Height" Value="6"/>
+                    <Setter Property="Height" Value="12"/>
                 </Trigger>
             </Style.Triggers>
+        </Style>
+
+        <!-- 待办筛选芯片(单选组:全部/当日/当周/待完成/已完成) -->
+        <Style x:Key="FilterChip" TargetType="RadioButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="b" CornerRadius="9" Background="#0A000000" Padding="9,3">
+                            <TextBlock x:Name="t" Text="{TemplateBinding Content}" FontSize="10.5"
+                                       Foreground="{StaticResource TextSub}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="b" Property="Background" Value="#16000000"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="b" Property="Background" Value="#FFC04522"/>
+                                <Setter TargetName="t" Property="Foreground" Value="#FFF7F5EF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <!-- 标签建议芯片(气泡内可点选的历史标签) -->
@@ -414,7 +493,22 @@
                                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                                             <TextBlock x:Name="dur" Text="{Binding DurationText}" FontSize="13"
                                                                        FontFamily="Consolas, Cascadia Mono"
-                                                                       Foreground="#FF4A443A" VerticalAlignment="Center"/>
+                                                                       VerticalAlignment="Center"
+                                                                       MouseLeftButtonUp="DurationClick"
+                                                                       ToolTip="停止计时后点击可手动修改时长">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#FF4A443A"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsRunning}" Value="False">
+                                                                                <Setter Property="Cursor" Value="Hand"/>
+                                                                                <Setter Property="TextDecorations" Value="Underline"/>
+                                                                                <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                             <Button Click="TagBtnClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
                                                                     Margin="7,0,0,0" VerticalAlignment="Center"
                                                                     ToolTip="添加标签(回车确认)">
@@ -625,6 +719,438 @@
             </Border>
         </Border>
 
+        <!-- ============ 环形菜单(单击球唤出,扇区由代码生成) ============ -->
+        <Grid x:Name="RadialHost" Visibility="Collapsed" Opacity="0" HorizontalAlignment="Left"
+              VerticalAlignment="Top" IsHitTestVisible="True">
+            <Canvas x:Name="RadialCanvas" RenderTransformOrigin="0.5,0.5">
+                <Canvas.RenderTransform>
+                    <ScaleTransform x:Name="RadialScale"/>
+                </Canvas.RenderTransform>
+            </Canvas>
+        </Grid>
+
+        <!-- ============ 球替身(环形菜单期间顶替真球) ============
+             真球是 WebView2,其方形 HWND 在 Win32 层永远盖住 WPF 渲染——
+             环形展开时若不撤下,斜向扇区的内缘会被球光晕方形吃掉。
+             替身不参与 RadialHost 淡入:顶替/恢复都是瞬间无缝切换。 -->
+        <Grid x:Name="BallStandin" Visibility="Collapsed" Width="70" Height="70"
+              HorizontalAlignment="Left" VerticalAlignment="Top" Cursor="Hand" ToolTip="收起菜单">
+            <Ellipse Fill="#FFFCF9F2" Stroke="#2626231E" StrokeThickness="1">
+                <Ellipse.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="12" ShadowDepth="3" Opacity="0.16" Direction="270"/>
+                </Ellipse.Effect>
+            </Ellipse>
+            <!-- 两枚墨色竖条眼(待机放空神态) -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Rectangle Width="4.5" Height="13" RadiusX="2.25" RadiusY="2.25" Fill="#FF26231E"/>
+                <Rectangle Width="4.5" Height="13" RadiusX="2.25" RadiusY="2.25" Fill="#FF26231E" Margin="7.5,0,0,0"/>
+            </StackPanel>
+            <Grid.RenderTransform>
+                <ScaleTransform x:Name="StandinBreath"/>
+            </Grid.RenderTransform>
+        </Grid>
+
+        <!-- ============ 待办面板(环形菜单唤出) ============ -->
+        <Border x:Name="TodoHost" Visibility="Collapsed" Width="342" HorizontalAlignment="Left"
+                VerticalAlignment="Top" Margin="0,0,0,0">
+            <Border x:Name="TodoCard" CornerRadius="14" Opacity="0"
+                    Background="{StaticResource PanelBg}" BorderBrush="{StaticResource Hairline}"
+                    BorderThickness="1" Margin="10" RenderTransformOrigin="0.5,0.08">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="TodoScale" ScaleX="1" ScaleY="1"/>
+                </Border.RenderTransform>
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="26" ShadowDepth="8" Opacity="0.32" Direction="270"/>
+                </Border.Effect>
+                <Grid Margin="14,10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- 头部 -->
+                    <Grid Grid.Row="0" Margin="2,0,0,8">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{StaticResource Accent}" Margin="0,0,7,0"
+                                     VerticalAlignment="Center"/>
+                            <TextBlock Text="待办" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextMain}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TodoCount" Text="0 项待办" FontSize="10" Margin="8,1,0,0"
+                                       Foreground="{StaticResource TextFaint}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button x:Name="BtnTodoPin" Click="TodoPinClick" Cursor="Hand" Focusable="False"
+                                    ToolTip="固定面板（失焦不收起）">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="b" Background="Transparent" CornerRadius="5" Padding="5,3">
+                                            <TextBlock x:Name="tic" Text="&#xE718;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+                                                       Foreground="{StaticResource TextSub}"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="b" Property="Background" Value="#12000000"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                            <Button Click="TodoCloseClick" Cursor="Hand" Focusable="False" ToolTip="收起">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="b" Background="Transparent" CornerRadius="5" Padding="5,3">
+                                            <TextBlock Text="&#xE70E;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+                                                       Foreground="{StaticResource TextSub}"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="b" Property="Background" Value="#12000000"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 新增(回车添加) -->
+                    <Grid Grid.Row="1" Margin="0,0,0,9">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid>
+                            <Border Style="{StaticResource FieldShell}" Height="32">
+                                <TextBox x:Name="TodoInput" VerticalContentAlignment="Center" BorderThickness="0"
+                                         Background="Transparent" FontSize="12"
+                                         Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                         KeyDown="TodoInputKeyDown"/>
+                            </Border>
+                            <TextBlock Text="新待办,回车添加" IsHitTestVisible="False" FontSize="11"
+                                       Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=TodoInput}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <Button Grid.Column="1" Click="TodoAddClick" Cursor="Hand" Margin="6,0,0,0" Focusable="False"
+                                ToolTip="添加">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="b" CornerRadius="7" Background="#12C04522"
+                                            BorderBrush="#33C04522" BorderThickness="1" Width="32" Height="32">
+                                        <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                                   Foreground="{StaticResource Accent}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="b" Property="Background" Value="#26C04522"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </Grid>
+
+                    <!-- 筛选:当日 / 当周 / 待完成 / 已完成(单选,点选即过滤) -->
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8">
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter" IsChecked="True"
+                                     Tag="All" Content="全部" Click="TodoFilterClick" ToolTip="全部待办"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
+                                     Tag="Today" Content="当日" Click="TodoFilterClick" ToolTip="今天添加的"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
+                                     Tag="Week" Content="当周" Click="TodoFilterClick" ToolTip="本周添加的"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
+                                     Tag="Open" Content="待完成" Click="TodoFilterClick" ToolTip="未完成"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
+                                     Tag="Done" Content="已完成" Click="TodoFilterClick" ToolTip="已完成"/>
+                    </StackPanel>
+
+                    <!-- 列表(勾选完成,× 删除;条目下方带创建时间) -->
+                    <Grid Grid.Row="3">
+                        <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer.Resources>
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScroll}"/>
+                            </ScrollViewer.Resources>
+                            <ItemsControl x:Name="TodoList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,6">
+                                            <Button Click="TodoToggleClick" Tag="{Binding}" Cursor="Hand"
+                                                    Focusable="False" ToolTip="点击切换完成状态">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border x:Name="tb" CornerRadius="8" Background="#0A000000"
+                                                                BorderBrush="{StaticResource Hairline}" BorderThickness="1"
+                                                                Padding="8,5">
+                                                            <StackPanel>
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <Border x:Name="box" Width="15" Height="15" CornerRadius="4"
+                                                                            BorderBrush="#99C04522" BorderThickness="1.2"
+                                                                            Background="Transparent" VerticalAlignment="Center"/>
+                                                                    <TextBlock x:Name="tt" Text="{Binding Text}" FontSize="12"
+                                                                               Foreground="{StaticResource TextMain}" TextWrapping="Wrap"
+                                                                               MaxHeight="52" TextTrimming="CharacterEllipsis"
+                                                                               Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                                                </StackPanel>
+                                                                <!-- 创建时间:添加时自动记录,当日/当周筛选的依据 -->
+                                                                <TextBlock Text="{Binding CreatedText}" FontSize="9.5"
+                                                                           Foreground="{StaticResource TextFaint}" Margin="23,2,0,0"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <DataTrigger Binding="{Binding Done}" Value="True">
+                                                                <Setter TargetName="tt" Property="Foreground" Value="{StaticResource TextFaint}"/>
+                                                                <Setter TargetName="tt" Property="TextDecorations" Value="Strikethrough"/>
+                                                                <Setter TargetName="box" Property="Background" Value="#FFC04522"/>
+                                                            </DataTrigger>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="tb" Property="Background" Value="#16C04522"/>
+                                                                <Setter TargetName="tb" Property="BorderBrush" Value="#59C04522"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                            <Button Click="TodoRemoveClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-4,0"
+                                                    Width="18" Height="18" ToolTip="删除">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border Background="#E6F7F5EF" CornerRadius="9">
+                                                            <TextBlock x:Name="x" Text="&#xE711;" FontFamily="Segoe MDL2 Assets"
+                                                                       FontSize="8" Foreground="#FF98917F"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="x" Property="Foreground" Value="{StaticResource Danger}"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock x:Name="TodoEmptyHint" Text="没有待办 — 添加一条开始" FontSize="11"
+                                   Foreground="{StaticResource TextFaint}" HorizontalAlignment="Center"
+                                   Margin="0,20,0,12" Visibility="Collapsed"/>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- ============ 快捷回复面板(双击球唤出,点击即复制) ============ -->
+        <Border x:Name="QuickHost" Visibility="Collapsed" Width="342" HorizontalAlignment="Left"
+                VerticalAlignment="Top" Margin="0,0,0,0">
+            <Border x:Name="QuickCard" CornerRadius="14" Opacity="0"
+                    Background="{StaticResource PanelBg}" BorderBrush="{StaticResource Hairline}"
+                    BorderThickness="1" Margin="10" RenderTransformOrigin="0.5,0.08">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="QuickScale" ScaleX="1" ScaleY="1"/>
+                </Border.RenderTransform>
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="26" ShadowDepth="8" Opacity="0.32" Direction="270"/>
+                </Border.Effect>
+                <Grid Margin="14,10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- 头部 -->
+                    <Grid Grid.Row="0" Margin="2,0,0,8">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{StaticResource Accent}" Margin="0,0,7,0"
+                                     VerticalAlignment="Center"/>
+                            <TextBlock Text="快捷回复" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextMain}" VerticalAlignment="Center"/>
+                            <TextBlock Text="点击即复制" FontSize="10" Margin="8,1,0,0"
+                                       Foreground="{StaticResource TextFaint}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <!-- pin:固定面板,失焦/Esc/点球都不收起;再点一次解锁 -->
+                            <Button x:Name="BtnQuickPin" Click="QuickPinClick" Cursor="Hand" Focusable="False"
+                                    ToolTip="固定面板（失焦不收起）">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="b" Background="Transparent" CornerRadius="5" Padding="5,3">
+                                            <TextBlock x:Name="qic" Text="&#xE718;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+                                                       Foreground="{StaticResource TextSub}"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="b" Property="Background" Value="#12000000"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                            <Button x:Name="BtnQuickCollapse" Click="QuickCloseClick" Cursor="Hand" Focusable="False"
+                                    ToolTip="收起">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="b" Background="Transparent" CornerRadius="5" Padding="5,3">
+                                            <TextBlock Text="&#xE70E;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+                                                       Foreground="{StaticResource TextSub}"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="b" Property="Background" Value="#12000000"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 搜索(实时过滤,回车复制首条) -->
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                        <Border Style="{StaticResource FieldShell}" Height="30">
+                            <TextBox x:Name="QuickSearch" VerticalContentAlignment="Center" BorderThickness="0"
+                                     Background="Transparent" FontSize="12"
+                                     Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                     TextChanged="QuickSearchChanged" KeyDown="QuickSearchKeyDown"/>
+                        </Border>
+                        <TextBlock Text="搜索关键词…回车复制首条" IsHitTestVisible="False" FontSize="11"
+                                   Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=QuickSearch}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+
+                    <!-- 新增(回车添加) -->
+                    <Grid Grid.Row="2" Margin="0,0,0,9">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid>
+                            <Border Style="{StaticResource FieldShell}" Height="32">
+                                <TextBox x:Name="QuickInput" VerticalContentAlignment="Center" BorderThickness="0"
+                                         Background="Transparent" FontSize="12"
+                                         Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                         KeyDown="QuickInputKeyDown"/>
+                            </Border>
+                            <TextBlock Text="新短语,回车添加" IsHitTestVisible="False" FontSize="11"
+                                       Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=QuickInput}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <Button Grid.Column="1" Click="QuickAddClick" Cursor="Hand" Margin="6,0,0,0" Focusable="False"
+                                ToolTip="添加">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="b" CornerRadius="7" Background="#12C04522"
+                                            BorderBrush="#33C04522" BorderThickness="1" Width="32" Height="32">
+                                        <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                                   Foreground="{StaticResource Accent}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="b" Property="Background" Value="#26C04522"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </Grid>
+
+                    <!-- 列表(点击复制,× 删除) -->
+                    <Grid Grid.Row="3">
+                        <ScrollViewer MaxHeight="264" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer.Resources>
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScroll}"/>
+                            </ScrollViewer.Resources>
+                            <ItemsControl x:Name="QuickList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,6">
+                                            <Button Click="QuickCopyClick" Tag="{Binding}" Cursor="Hand"
+                                                    Focusable="False" ToolTip="点击复制到剪贴板">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border x:Name="qb" CornerRadius="8" Background="#0A000000"
+                                                                BorderBrush="{StaticResource Hairline}" BorderThickness="1"
+                                                                Padding="10,6">
+                                                            <TextBlock x:Name="qt" Text="{Binding Text}" FontSize="12"
+                                                                       Foreground="{StaticResource TextMain}" TextWrapping="Wrap"
+                                                                       MaxHeight="56" TextTrimming="CharacterEllipsis"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="qb" Property="Background" Value="#16C04522"/>
+                                                                <Setter TargetName="qb" Property="BorderBrush" Value="#59C04522"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                            <Button Click="QuickRemoveClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-4,0"
+                                                    Width="18" Height="18" ToolTip="删除">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border Background="#E6F7F5EF" CornerRadius="9">
+                                                            <TextBlock x:Name="x" Text="&#xE711;" FontFamily="Segoe MDL2 Assets"
+                                                                       FontSize="8" Foreground="#FF98917F"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="x" Property="Foreground" Value="{StaticResource Danger}"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock x:Name="QuickEmptyHint" Text="还没有快捷回复 — 上方输入后回车添加"
+                                   FontSize="11" Foreground="{StaticResource TextFaint}" HorizontalAlignment="Center"
+                                   Margin="0,20,0,12" Visibility="Collapsed"/>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Border>
+
         <!-- ============ 标签气泡(行首“标签”按钮弹出) ============ -->
         <Popup x:Name="TagPopup" AllowsTransparency="True" StaysOpen="False"
                Placement="Bottom" PopupAnimation="Fade">
@@ -647,6 +1173,31 @@
                     <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto">
                         <WrapPanel x:Name="TagPopupSuggest"/>
                     </ScrollViewer>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- ============ 时长修改气泡(停止计时后点时长弹出) ============ -->
+        <Popup x:Name="TimeEditPopup" AllowsTransparency="True" StaysOpen="False"
+               Placement="Bottom" PopupAnimation="Fade">
+            <Border CornerRadius="10" Background="#F5F7F5EF" BorderBrush="#4DC04522" BorderThickness="1"
+                    Width="228" Padding="10" Margin="8">
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="4" Opacity="0.22" Direction="270"/>
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock x:Name="TimeEditTitle" Text="修改总时长" FontSize="10.5" Foreground="#FF98917F"
+                               Margin="1,0,0,4"/>
+                    <Border CornerRadius="7" Background="#0F000000" BorderBrush="#16000000"
+                            BorderThickness="1" Padding="8,0">
+                        <TextBox x:Name="TimeEditInput" BorderThickness="0" Background="Transparent" FontSize="12"
+                                 VerticalContentAlignment="Center"
+                                 Foreground="#FF26231E" CaretBrush="{StaticResource Accent}" Padding="0"
+                                 KeyDown="TimeEditInputKeyDown" Height="26"/>
+                    </Border>
+                    <TextBlock Text="支持 1:30:00 / 1:30 / 90m / 45s / 1.5h；纯数字按分钟。回车确认，Esc 取消"
+                               FontSize="10" Foreground="{StaticResource TextFaint}" Margin="1,6,0,0"
+                               TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
         </Popup>

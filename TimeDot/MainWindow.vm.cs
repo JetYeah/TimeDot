@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -16,6 +18,14 @@ public partial class MainWindow
 {
     private readonly ObservableCollection<RecordViewModel> _vms = new();
     private string _searchQuery = "";
+
+    // 快捷回复:展示副本 + 搜索词(实时过滤)
+    private readonly ObservableCollection<QuickReplyVm> _quickVms = new();
+    private string _quickQuery = "";
+
+    // 待办:展示副本(与 TodoStore 排序同步) + 筛选词(全部/当日/当周/待完成/已完成)
+    private readonly ObservableCollection<TodoVm> _todoVms = new();
+    private string _todoFilter = "All";
 
     // ---------- 列表刷新 ----------
 
@@ -146,6 +156,53 @@ public partial class MainWindow
 
     private void NoteLostFocus(object sender, RoutedEventArgs e) { } // 保留挂点:旧备注框已升级为标签区
 
+    // ---------- 时长手动修改(停止计时后点时长弹出) ----------
+
+    private RecordViewModel? _timeEditVm;
+
+    /// <summary>点击行内时长：非进行中才可改，弹出气泡预填当前值(显示格式可直接回车微调)。</summary>
+    private void DurationClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.DataContext is not RecordViewModel vm) return;
+        if (vm.IsRunning) return; // 进行中不让改：先停止再改
+        _timeEditVm = vm;
+        TimeEditTitle.Text = $"修改总时长（当前 {vm.DurationText}）";
+        TimeEditInput.Text = vm.DurationText;
+        TimeEditPopup.PlacementTarget = fe;
+        TimeEditPopup.HorizontalOffset = fe.ActualWidth - 244; // 右缘对齐时长右缘,避免溢出屏幕右边界
+        TimeEditPopup.IsOpen = true;
+        TimeEditInput.SelectAll();
+        Dispatcher.BeginInvoke(() => TimeEditInput.Focus(), DispatcherPriority.Input);
+    }
+
+    /// <summary>回车提交/Esc 取消；解析失败轻闪输入框不关气泡。</summary>
+    private void TimeEditInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) { CloseTimeEditPopup(); e.Handled = true; return; }
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        if (_timeEditVm == null) { CloseTimeEditPopup(); return; }
+        if (!RecordStore.TryParseDuration(TimeEditInput.Text, out var seconds))
+        {
+            var a = new DoubleAnimation(1, 0.4, TimeSpan.FromMilliseconds(150)) { AutoReverse = true };
+            TimeEditInput.BeginAnimation(OpacityProperty, a);
+            return;
+        }
+        var id = _timeEditVm.Id;
+        CloseTimeEditPopup();
+        if (_store.AdjustTotal(id, seconds))
+        {
+            RefreshList(id); // 行内时长/段数/托盘今日累计随之刷新
+            UpdateTrayText();
+        }
+    }
+
+    private void CloseTimeEditPopup()
+    {
+        TimeEditPopup.IsOpen = false;
+        _timeEditVm = null;
+    }
+
     // ---------- 标签气泡 ----------
 
     private RecordViewModel? _tagPopupVm;
@@ -218,6 +275,247 @@ public partial class MainWindow
             }
             d = System.Windows.Media.VisualTreeHelper.GetParent(d);
         }
+    }
+
+    // ---------- 快捷回复(双击球唤出,点击即复制) ----------
+
+    /// <summary>与 QuickReplyStore 就地同步展示副本,避免整表重建打断反馈动画。</summary>
+    private void RefreshQuickList()
+    {
+        var src = _quick.Items;
+        for (var i = _quickVms.Count - 1; i >= 0; i--)
+            if (src.All(q => q.Id != _quickVms[i].Id)) _quickVms.RemoveAt(i);
+        for (var i = 0; i < src.Count; i++)
+        {
+            var existing = _quickVms.FirstOrDefault(v => v.Id == src[i].Id);
+            if (existing == null) _quickVms.Insert(i, new QuickReplyVm(src[i].Id, src[i].Text));
+            else
+            {
+                var cur = _quickVms.IndexOf(existing);
+                if (cur != i) _quickVms.Move(cur, i);
+            }
+        }
+        QuickList.ItemsSource = _quickVms;
+        RefreshQuickView();
+        // 面板开着时新增/删除条目 → 窗口高度跟随内容重排,避免条目被窗口底边裁掉
+        // (搜索过滤不重排:打字时窗口不跳动,列表区保持原尺寸出滚动条)
+        if (_mode == Mode.Quick) LayoutQuick();
+    }
+
+    /// <summary>按搜索词刷新过滤与空态提示。</summary>
+    private void RefreshQuickView()
+    {
+        var view = CollectionViewSource.GetDefaultView(_quickVms);
+        view.Filter = string.IsNullOrEmpty(_quickQuery)
+            ? null
+            : o => o is QuickReplyVm q && q.Text.Contains(_quickQuery, StringComparison.OrdinalIgnoreCase);
+        view.Refresh();
+
+        if (_quickVms.Count == 0)
+        {
+            QuickEmptyHint.Text = "还没有快捷回复 — 上方输入后回车添加";
+            QuickEmptyHint.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            var shown = view.Cast<QuickReplyVm>().Count();
+            QuickEmptyHint.Text = "无匹配的快捷回复";
+            QuickEmptyHint.Visibility = shown == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void QuickSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        _quickQuery = QuickSearch.Text.Trim();
+        RefreshQuickView();
+    }
+
+    /// <summary>搜索框回车:复制首条匹配(高频场景:打两个字母+回车即发送)。</summary>
+    private void QuickSearchKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        if (CollectionViewSource.GetDefaultView(_quickVms).Cast<QuickReplyVm>().FirstOrDefault() is not { } first) return;
+        CopyQuickText(first);
+        FlashQuickHint($"已复制：{TrimFor(first.Text, 18)}");
+    }
+
+    private void QuickAddClick(object sender, RoutedEventArgs e) => AddQuick();
+
+    private void QuickInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { AddQuick(); e.Handled = true; }
+    }
+
+    private void AddQuick()
+    {
+        var text = QuickInput.Text.Trim();
+        if (text.Length == 0)
+        {
+            // 空输入:轻闪提示,不入库
+            var a = new DoubleAnimation(1, 0.4, TimeSpan.FromMilliseconds(150)) { AutoReverse = true };
+            QuickInput.BeginAnimation(OpacityProperty, a);
+            return;
+        }
+        var dup = _quick.Add(text) == null; // 同文已存在不入库
+        QuickInput.Clear();
+        RefreshQuickList();
+        FlashQuickHint(dup ? "已存在，未重复添加" : "已添加");
+        Keyboard.Focus(QuickInput);
+    }
+
+    /// <summary>条目点击:复制全文,条目内短暂显示"已复制 ✓"。</summary>
+    private void QuickCopyClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not QuickReplyVm vm) return;
+        CopyQuickText(vm);
+        if (sender is Control c && c.Template?.FindName("qt", c) is TextBlock t)
+        {
+            var orig = vm.Text;
+            t.Text = "已复制 ✓";
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(0.9) };
+            timer.Tick += (_, _) => { timer.Stop(); t.Text = orig; };
+            timer.Start();
+        }
+    }
+
+    private void QuickRemoveClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not QuickReplyVm vm) return;
+        if (_quick.Remove(vm.Id)) RefreshQuickList();
+    }
+
+    private void CopyQuickText(QuickReplyVm vm)
+    {
+        try { Clipboard.SetText(vm.Text); SendEmotion("30"); } // 开心(收到复制)
+        catch { /* 剪贴板被占用不致崩溃 */ }
+    }
+
+    /// <summary>空态提示短暂改写文案后恢复(反馈通道,平时隐藏)。</summary>
+    private void FlashQuickHint(string msg)
+    {
+        QuickEmptyHint.Text = msg;
+        QuickEmptyHint.Visibility = Visibility.Visible;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.4) };
+        timer.Tick += (_, _) => { timer.Stop(); RefreshQuickView(); };
+        timer.Start();
+    }
+
+    private static string TrimFor(string s, int max) =>
+        s.Length <= max ? s : s[..max] + "…";
+
+    // ---------- 待办(环形菜单唤出) ----------
+
+    /// <summary>与 TodoStore 就地同步展示副本(排序:未完成在前),随后套用当前筛选。</summary>
+    private void RefreshTodoList()
+    {
+        var src = _todo.Items;
+        for (var i = _todoVms.Count - 1; i >= 0; i--)
+            if (src.All(t => t.Id != _todoVms[i].Id)) _todoVms.RemoveAt(i);
+        for (var i = 0; i < src.Count; i++)
+        {
+            var existing = _todoVms.FirstOrDefault(v => v.Id == src[i].Id);
+            if (existing == null) _todoVms.Insert(i, new TodoVm(src[i].Id, src[i].Text, src[i].Done, src[i].Created));
+            else
+            {
+                var cur = _todoVms.IndexOf(existing);
+                if (cur != i) _todoVms.Move(cur, i);
+                else if (existing.Done != src[i].Done)
+                {
+                    // 完成状态变化:就地替换以刷新模板触发器(VM 只读)
+                    _todoVms[cur] = new TodoVm(src[i].Id, src[i].Text, src[i].Done, src[i].Created);
+                }
+            }
+        }
+        TodoList.ItemsSource = _todoVms;
+        ApplyTodoFilter();
+        var open = src.Count(t => !t.Done);
+        TodoCount.Text = open == 0 && src.Count > 0 ? "全部完成 ✓" : $"{open} 项待办";
+        // 面板开着时新增/删除/勾选 → 窗口高度跟随内容重排,避免条目被窗口底边裁掉
+        // (筛选切换不重排:窗口尺寸稳定,列表区保持原尺寸出滚动条)
+        if (_mode == Mode.Todo) LayoutTodo();
+    }
+
+    /// <summary>筛选芯片点击:换词重过滤。</summary>
+    private void TodoFilterClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe) return;
+        _todoFilter = fe.Tag as string ?? "All";
+        ApplyTodoFilter();
+    }
+
+    /// <summary>把当前筛选套到列表视图上,并区分“真空态”与“该筛选下无匹配”两种空提示。</summary>
+    private void ApplyTodoFilter()
+    {
+        var view = CollectionViewSource.GetDefaultView(_todoVms);
+        view.Filter = _todoFilter switch
+        {
+            "Today" => o => o is TodoVm v && CreatedOn(v.Created) == DateTime.Today,
+            "Week"  => o => o is TodoVm v && InThisWeek(v.Created),
+            "Open"  => o => o is TodoVm v && !v.Done,
+            "Done"  => o => o is TodoVm v && v.Done,
+            _ => null,
+        };
+        view.Refresh();
+        var shown = view.Cast<TodoVm>().Count();
+        TodoEmptyHint.Text = _todoVms.Count == 0 ? "没有待办 — 添加一条开始"
+            : shown == 0 ? "该筛选下无待办" : "";
+        TodoEmptyHint.Visibility = shown == 0 || _todoVms.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>解析 ISO 创建串为本地日期;失败(老数据/空串)返回 null。</summary>
+    private static DateTime? CreatedOn(string? iso) =>
+        DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt) ? dt.Date : null;
+
+    /// <summary>当周:以周一为一周之始(周日归入前一周),含今天在内整周。</summary>
+    private static bool InThisWeek(string? iso)
+    {
+        var d = CreatedOn(iso);
+        if (d == null) return false;
+        var today = DateTime.Today;
+        var dow = (int)today.DayOfWeek; // 0=周日
+        var weekStart = today.AddDays(dow == 0 ? -6 : 1 - dow);
+        return d >= weekStart;
+    }
+
+    private void TodoAddClick(object sender, RoutedEventArgs e) => AddTodo();
+
+    private void TodoInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { AddTodo(); e.Handled = true; }
+    }
+
+    private void AddTodo()
+    {
+        var text = TodoInput.Text.Trim();
+        if (text.Length == 0)
+        {
+            // 空输入:轻闪提示,不入库
+            var a = new DoubleAnimation(1, 0.4, TimeSpan.FromMilliseconds(150)) { AutoReverse = true };
+            TodoInput.BeginAnimation(OpacityProperty, a);
+            return;
+        }
+        _todo.Add(text);
+        TodoInput.Clear();
+        RefreshTodoList();
+        Keyboard.Focus(TodoInput);
+    }
+
+    /// <summary>整行点击:翻转完成状态(完成后置尾,已完成的重新打开归位)。</summary>
+    private void TodoToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not TodoVm vm) return;
+        if (_todo.Toggle(vm.Id))
+        {
+            RefreshTodoList();
+            if (_todo.Items.FirstOrDefault(t => t.Id == vm.Id)?.Done == true) SendEmotion("30"); // 开心(又完成一件)
+        }
+    }
+
+    private void TodoRemoveClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not TodoVm vm) return;
+        if (_todo.Remove(vm.Id)) RefreshTodoList();
     }
 
     // ---------- 截图 ----------
@@ -347,10 +645,16 @@ public partial class MainWindow
         if (sender is not FrameworkElement fe || fe.Tag is not ScreenshotVm shot) return;
         try
         {
-            if (File.Exists(shot.FullPath))
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(shot.FullPath) { UseShellExecute = true });
+            if (!File.Exists(shot.FullPath))
+            {
+                LogShot("打开截图失败,文件不存在: " + shot.FullPath);
+                return;
+            }
+            // 内置查看器:不依赖系统图片关联(本机"照片"应用注册损坏时
+            // Process.Start 会抛"没有关联程序",原先空 catch 吞掉即点击无反应)
+            new ShotViewer(shot.FullPath, shot.Tip) { Owner = this }.Show();
         }
-        catch { /* 无关联查看器时不致崩溃 */ }
+        catch (Exception ex) { LogShot("打开截图异常: " + ex); }
     }
 
     private RecordViewModel? FindRowVm(DependencyObject start)
@@ -495,6 +799,41 @@ public sealed class RecordViewModel : INotifyPropertyChanged
     }
 
     private bool _lastRun;
+}
+
+/// <summary>待办展示项(完成状态参与模板触发器;Created 供筛选,CreatedText 供显示)。</summary>
+public sealed class TodoVm
+{
+    public string Id { get; }
+    public string Text { get; }
+    public bool Done { get; }
+    public string Created { get; }
+    public string CreatedText { get; }
+
+    public TodoVm(string id, string text, bool done, string created)
+    {
+        Id = id; Text = text; Done = done; Created = created;
+        CreatedText = FormatCreated(created);
+    }
+
+    /// <summary>人类友好格式:今天/昨天带时刻,同年只记月日,往年缩略年份。</summary>
+    private static string FormatCreated(string? iso)
+    {
+        if (!DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)) return "";
+        var today = DateTime.Today;
+        if (dt.Date == today) return $"今天 {dt:HH:mm}";
+        if (dt.Date == today.AddDays(-1)) return $"昨天 {dt:HH:mm}";
+        return dt.Year == today.Year ? dt.ToString("MM-dd HH:mm") : dt.ToString("yy-MM-dd");
+    }
+}
+
+/// <summary>快捷回复展示项(Id + 原文)。</summary>
+public sealed class QuickReplyVm
+{
+    public string Id { get; }
+    public string Text { get; }
+
+    public QuickReplyVm(string id, string text) { Id = id; Text = text; }
 }
 
 /// <summary>截图展示项:小尺寸解码的缩略图 + 全路径(点击打开原图)。</summary>

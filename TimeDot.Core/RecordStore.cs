@@ -235,6 +235,83 @@ public sealed class RecordStore : IDisposable
         return true;
     }
 
+    // ---------- 手动修改总时长 ----------
+
+    /// <summary>解析用户输入的时长：冒号形态与面板显示一致(两段 m:ss、三段 h:mm:ss)；
+    /// 带单位后缀 45s/90m/1.5h(大小写不敏感)；纯数字(含小数)按分钟。成功返回秒数。</summary>
+    public static bool TryParseDuration(string text, out double seconds)
+    {
+        seconds = 0;
+        var s = (text ?? "").Trim().ToLowerInvariant();
+        if (s.Length == 0) return false;
+
+        var parts = s.Split(':');
+        if (parts.Length is 2 or 3 && parts.All(p => p.Length > 0 && p.All(char.IsDigit)))
+        {
+            if (parts.Length == 2)
+            {
+                if (!int.TryParse(parts[0], out var mm) || !int.TryParse(parts[1], out var ss) || ss >= 60) return false;
+                seconds = mm * 60 + ss;
+            }
+            else
+            {
+                if (!int.TryParse(parts[0], out var hh) || !int.TryParse(parts[1], out var mm)
+                    || !int.TryParse(parts[2], out var ss) || mm >= 60 || ss >= 60) return false;
+                seconds = hh * 3600 + mm * 60 + ss;
+            }
+            return seconds > 0;
+        }
+
+        if (s[^1] is 's' or 'm' or 'h')
+        {
+            var num = s[..^1].Trim();
+            if (num.Length == 0 || !num.All(c => char.IsDigit(c) || c == '.')) return false;
+            if (!double.TryParse(num, System.Globalization.CultureInfo.InvariantCulture, out var v)) return false;
+            seconds = s[^1] switch { 's' => v, 'm' => v * 60, _ => v * 3600 };
+            return seconds > 0;
+        }
+
+        if (s.All(c => char.IsDigit(c) || c == '.')
+            && double.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, out var mins))
+        {
+            seconds = mins * 60;
+            return seconds > 0;
+        }
+        return false;
+    }
+
+    /// <summary>停止计时后手动修改总时长：把最后一段的 End 前后挪到恰好凑出 target；
+    /// target 低于其他段之和时最后一段压到 0(总量保住其他段)；无任何段时补一段
+    /// “刚刚结束”的会话(忘开计时器后补录的场景)。进行中/非法入参一律拒绝。</summary>
+    public bool AdjustTotal(string id, double targetSeconds)
+    {
+        if (targetSeconds <= 0) return false;
+        lock (_lock)
+        {
+            var r = _records.FirstOrDefault(x => x.Id == id);
+            if (r == null || r.RunningSession != null) return false;
+            if (r.Sessions.Count == 0)
+            {
+                var end = DateTime.Now;
+                r.Sessions.Add(new Session
+                {
+                    Start = end.AddSeconds(-targetSeconds).ToString("yyyy-MM-ddTHH:mm:ss.fff"),
+                    End = Now(),
+                });
+            }
+            else
+            {
+                var last = r.Sessions[^1];
+                var others = r.Sessions.Take(r.Sessions.Count - 1).Sum(x => x.ElapsedSeconds(DateTime.Now));
+                var want = Math.Max(0, targetSeconds - others); // 最后一段应有的时长
+                last.End = last.StartTime.AddSeconds(want).ToString("yyyy-MM-ddTHH:mm:ss.fff");
+            }
+            _mutated = true;
+        }
+        ScheduleSave();
+        return true;
+    }
+
     // ---------- 截图 ----------
 
     /// <summary>截图文件根目录:每条记录一个子目录(以记录 Id 命名)。</summary>

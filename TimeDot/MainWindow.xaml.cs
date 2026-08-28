@@ -2,11 +2,14 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using WpfPath = System.Windows.Shapes.Path;
 using Microsoft.Web.WebView2.Core;
 using TimeDot.Core;
 
@@ -17,15 +20,21 @@ public partial class MainWindow : Window
     // ---------- 几何常量(DIP) ----------
     private const double BallSz = 84;            // 球可视宿主(含外环)
     private const double PanelW = 402;           // 面板总宽(382 内容 + 2*10 阴影边距)
+    private const double QuickW = 342;          // 快捷回复面板总宽(同上口径)
+    private const double TodoW = 342;           // 待办面板总宽(同上口径)
+    private const double RadialOut = 60;        // 环形菜单外半径(球边缘到扇区外缘)
+    private const double RadialPad = 16;         // 扇区外缘到窗口边的余量(容纳投影,避免被窗口硬切)
     private const double StripLen = 72;          // 吸边条长度
     private const double StripThick = 10;        // 吸边条厚度
     private const double DockSnapDist = 44;      // 拖拽松手时距边多近判定吸附
     private const double DragThreshold = 4;      // 位移超过此值(DIP)视为拖拽而非点击
 
-    private enum Mode { Free, Expanded, Docked }
+    private enum Mode { Free, Expanded, Docked, Quick, Todo, Radial }
     private enum Side { None, Left, Right, Top, Bottom }
 
     private readonly RecordStore _store;
+    private readonly QuickReplyStore _quick;
+    private readonly TodoStore _todo;
     private Mode _mode = Mode.Free;
     private Side _dockSide = Side.None;
 
@@ -77,6 +86,42 @@ public partial class MainWindow : Window
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x00000020;
 
+    // ---------- 残影清理(强制 DWM 重合成指定屏幕区域) ----------
+    // 覆盖窗必须有真实像素内容(用 UpdateLayeredWindow 显式供给),否则 DWM 不会合成它——
+    // 此前用 STATIC + SetLayeredWindowAttributes(alpha=1) 的覆盖窗从生到死无内容(无 WM_PAINT),
+    // 销毁也不产生合成层变化,清理等同空操作(残影始终清不掉的硬伤)。
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateWindowEx(int exStyle, string className, string windowName,
+        int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int cmdShow);
+    [DllImport("user32.dll")] private static extern bool InvalidateRect(IntPtr hWnd, ref RECT rect, bool erase);
+    [DllImport("user32.dll")] private static extern bool UpdateLayeredWindow(IntPtr hWnd, IntPtr hdcDst,
+        ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint dwFlags);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi,
+        uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
+    private const int WS_POPUP = unchecked((int)0x80000000);
+    private const int WS_EX_LAYERED = 0x00080000;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int SW_SHOWNOACTIVATE = 4;
+    private const uint ULW_ALPHA = 2;
+    private const uint BI_RGB = 0;
+    private const uint DIB_RGB_COLORS = 0;
+    [StructLayout(LayoutKind.Sequential)] private struct SIZE { public int cx, cy; }
+    [StructLayout(LayoutKind.Sequential)] private struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+    [StructLayout(LayoutKind.Sequential)] private struct BITMAPINFOHEADER
+    {
+        public int biSize, biWidth, biHeight; public short biPlanes, biBitCount;
+        public uint biCompression; public int biSizeImage, biXPelsPerMeter, biYPelsPerMeter;
+        public uint biClrUsed, biClrImportant;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct BITMAPINFO { public BITMAPINFOHEADER bmiHeader; }
+
     // ---------- 球交互:JS 侧捕获鼠标,通过 postMessage 通知 C# 驱动窗口 ----------
 
     /// <summary>JS 发 dragstart:记录拖拽起点(窗口位置 + 光标物理坐标)。</summary>
@@ -116,11 +161,14 @@ public partial class MainWindow : Window
         _dragging = false;
         if (!_dragMoved)
         {
-            if (_mode == Mode.Free) ExpandPanel();
+            if (_mode == Mode.Free) ExpandRadial();
+            else if (_mode == Mode.Radial) CollapseRadial(true);
             else if (_mode == Mode.Expanded && !_panelPinned) CollapsePanel(true);
+            else if (_mode == Mode.Quick && !_quickPinned) CollapseQuick(true);
+            else if (_mode == Mode.Todo && !_todoPinned) CollapseTodo(true);
             return;
         }
-        if (_mode == Mode.Expanded) { SavePosition(); return; } // 展开态拖动仅移动,不吸附
+        if (_mode is Mode.Expanded or Mode.Quick or Mode.Todo or Mode.Radial) { SavePosition(); return; } // 展开态拖动仅移动,不吸附
 
         var wa = WorkArea;
         double dl = _cx - wa.Left, dr = wa.Right - _cx, dt = _cy - wa.Top, db = wa.Bottom - _cy;
@@ -134,25 +182,58 @@ public partial class MainWindow : Window
         else SavePosition();
     }
 
-    public MainWindow(RecordStore store)
+    public MainWindow(RecordStore store, QuickReplyStore quick, TodoStore todo)
     {
         _store = store;
+        _quick = quick;
+        _todo = todo;
         InitializeComponent();
         Loaded += OnLoaded;
 
         _autoDockTimer.Tick += (_, _) => AutoDockCheck();
         _tick.Tick += (_, _) => OnTick();
         _passTimer.Tick += (_, _) => UpdateWebPass();
-        Deactivated += (_, _) => { if (_mode == Mode.Expanded && !_panelPinned) CollapsePanel(true); };
+        // 环形菜单期间替身球顶替真球(WebView2),点替身 = 再点球收起菜单
+        BallStandin.MouseLeftButtonUp += (_, _) =>
+        {
+            if (_mode == Mode.Radial) CollapseRadial(true);
+        };
+        Deactivated += (_, _) =>
+        {
+            if (_mode == Mode.Expanded && !_panelPinned) CollapsePanel(true);
+            if (_mode == Mode.Quick && !_quickPinned) CollapseQuick(true);
+            if (_mode == Mode.Todo && !_todoPinned) CollapseTodo(true);
+            if (_mode == Mode.Radial) CollapseRadial(true); // 失焦也淡出后再缩窗,防 DWM 残影
+        };
         PreviewMouseMove += (_, _) => _lastActivity = DateTime.Now;
         MouseEnter += (_, _) => _lastActivity = DateTime.Now;
+        // 失焦收起一律走淡出:扇区像素直接消失+同帧缩窗是 DWM 残影(图形残留)的主要来源
         PreviewKeyDown += (s, e) =>
         {
-            if (e.Key != Key.Escape || _mode != Mode.Expanded) return;
+            if (e.Key != Key.Escape) return;
             // 焦点在搜索框时,Esc 交给搜索框语义(清空搜索),不收起面板
-            if (ReferenceEquals(Keyboard.FocusedElement, InSearch)) return;
-            if (_panelPinned) return; // 固定中,Esc 不收起
-            CollapsePanel(true);
+            if (_mode == Mode.Expanded)
+            {
+                if (ReferenceEquals(Keyboard.FocusedElement, InSearch)) return;
+                if (_panelPinned) return; // 固定中,Esc 不收起
+                CollapsePanel(true);
+            }
+            else if (_mode == Mode.Quick)
+            {
+                if (ReferenceEquals(Keyboard.FocusedElement, QuickSearch))
+                {
+                    if (QuickSearch.Text.Length > 0) QuickSearch.Clear();
+                    return;
+                }
+                if (_quickPinned) return; // 固定中,Esc 不收起
+                CollapseQuick(true);
+            }
+            else if (_mode == Mode.Todo)
+            {
+                if (_todoPinned) return;
+                CollapseTodo(true);
+            }
+            else if (_mode == Mode.Radial) CollapseRadial(true); // 淡出后再缩窗:同帧清像素+缩窗会留 DWM 残影
         };
         StripHost.LostMouseCapture += (s, e) => _stripDragging = false;
     }
@@ -184,6 +265,8 @@ public partial class MainWindow : Window
         }
 
         RefreshList();
+        RefreshQuickList();
+        RefreshTodoList();
         UpdateRunningVisuals();
         BuildNoiseTexture();
         _ = InitBallWeb();
@@ -238,11 +321,209 @@ public partial class MainWindow : Window
     /// <summary>自由态:窗口恰好包住球。</summary>
     private void LayoutBallOnly()
     {
+        // 从大窗口缩回球尺寸时 DWM 偶发把含旧内容的帧滞留在窗口外区域(残影)
+        var oldRect = new Rect(Left, Top, ActualWidth, ActualHeight);
+        var wasBig = oldRect.Width > BallSz + 8 || oldRect.Height > BallSz + 8;
         Width = BallSz; Height = BallSz;
         Left = _cx - BallSz / 2; Top = _cy - BallSz / 2;
         BallHost.Margin = new Thickness(0);
+        BallHost.Visibility = Visibility.Visible;
+        BallStandin.Visibility = Visibility.Collapsed; // 替身只在环形菜单期间存在
         PanelHost.Visibility = Visibility.Collapsed;
+        QuickHost.Visibility = Visibility.Collapsed;
+        TodoHost.Visibility = Visibility.Collapsed;
+        RadialHost.Visibility = Visibility.Collapsed;
         StripHost.Visibility = Visibility.Collapsed;
+        if (wasBig) { DispelDwmGhost(oldRect); PostCollapseGuard(oldRect); }
+    }
+
+    /// <summary>窗口缩小/移走后,被遗弃的屏幕区域可能滞留 DWM 旧帧像素(残影)。
+    /// 唯一验证有效的手段:在旧矩形上盖一个**有真实像素内容**的覆盖窗——用
+    /// UpdateLayeredWindow 显式供给 1×1 近透明 DIB,保证 DWM 必然合成过它;
+    /// 存活约 120ms 后销毁,销毁触发该区域确定性的重合成,残影随之消失。
+    /// (旧实现的 STATIC 空窗从未有内容,清理等同空操作。)
+    /// 收尾补 InvalidateRect(IntPtr.Zero) 全屏失效——现代 Windows 壁纸由 DWM 直绘,
+    /// RedrawWindow(GetDesktopWindow) 对桌面无效。覆盖窗不收输入、不夺焦点、不进任务栏。</summary>
+    private async void DispelDwmGhost(Rect oldRectDip)
+    {
+        IntPtr hwnd = IntPtr.Zero, dib = IntPtr.Zero, memDc = IntPtr.Zero;
+        try
+        {
+            var r = new RECT
+            {
+                Left = (int)Math.Floor(oldRectDip.Left * _dpiScale),
+                Top = (int)Math.Floor(oldRectDip.Top * _dpiScale),
+                Right = (int)Math.Ceiling(oldRectDip.Right * _dpiScale),
+                Bottom = (int)Math.Ceiling(oldRectDip.Bottom * _dpiScale),
+            };
+            var w = r.Right - r.Left; var h = r.Bottom - r.Top;
+            if (w <= 0 || h <= 0) return;
+
+            await Task.Delay(30); // 稍等缩窗呈现,残影恰在呈现后形成并被覆盖清除
+
+            hwnd = CreateWindowEx(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                "STATIC", "", WS_POPUP, r.Left, r.Top, w, h,
+                IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            if (hwnd == IntPtr.Zero) return;
+
+            // 供给真实像素:1×1 近透明 PBGRA DIB,经 ULW_ALPHA 拉伸成整个矩形——
+            // 有内容的分层窗口才会被 DWM 真正合成(这是旧实现缺失的关键一步)
+            var bmi = new BITMAPINFO();
+            bmi.bmiHeader.biSize = System.Runtime.InteropServices.Marshal.SizeOf<BITMAPINFOHEADER>();
+            bmi.bmiHeader.biWidth = 1; bmi.bmiHeader.biHeight = -1; // top-down
+            bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            dib = CreateDIBSection(IntPtr.Zero, ref bmi, DIB_RGB_COLORS, out var bits, IntPtr.Zero, 0);
+            if (dib != IntPtr.Zero && bits != IntPtr.Zero)
+            {
+                // PBGRA 是预乘 alpha 格式:RGB 分量必须 ≤ Alpha,否则 DWM 对其合成行为未定义——
+                // 非法预乘像素正是覆盖清理时灵时不灵的隐患;取合法的近全透明值
+                System.Runtime.InteropServices.Marshal.WriteInt32(bits, 0x01010101); // alpha=1 近透明,肉眼无感
+                memDc = CreateCompatibleDC(IntPtr.Zero);
+                var oldObj = SelectObject(memDc, dib);
+                var dstPt = new POINT { X = r.Left, Y = r.Top };
+                var sz = new SIZE { cx = w, cy = h };
+                var srcPt = new POINT { X = 0, Y = 0 };
+                var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 }; // AC_SRC_OVER + 每像素 alpha
+                UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dstPt, ref sz, memDc, ref srcPt, 0, ref blend, ULW_ALPHA);
+                SelectObject(memDc, oldObj);
+            }
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            await Task.Delay(120); // 存活足量合成帧,确保 DWM 合成过它
+            DestroyWindow(hwnd); hwnd = IntPtr.Zero; // 销毁触发该区域重合成 → 残影清除
+
+            InvalidateRect(IntPtr.Zero, ref r, true); // 全屏失效补刀(hWnd=null 才是正确语义)
+        }
+        catch { /* 清残影尽力而为,失败不影响主流程 */ }
+        finally
+        {
+            if (hwnd != IntPtr.Zero) DestroyWindow(hwnd);
+            if (memDc != IntPtr.Zero) DeleteDC(memDc);
+            if (dib != IntPtr.Zero) DeleteObject(dib);
+        }
+    }
+
+    // ---------- 收起后残影自检:被动验证清理效果(不位移球窗,不打扰使用) ----------
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr hdc, int x, int y, int w, int h, IntPtr srcDc, int sx, int sy, uint rop);
+    private const uint SRCCOPY = 0x00CC0028;
+
+    /// <summary>收起缩窗并清理后,被动验证旧矩形区域是否真干净了:
+    /// 清理后截一帧 → 再做一轮覆盖清理 → 再截一帧,两帧有差异 ⇒ 清理前确有
+    /// 滞留像素(已被本轮清理);连做三轮直至稳定,结论与残影轮廓写 ghost.log。
+    /// (旧版"位移取证"每收起都把球瞬移 500DIP 再移回,既打扰使用,判定还把
+    /// 球自身计成差异——永远误报"随窗移走",盲区也只盖住球心 190DIP 半径,
+    /// 面板高达 ~750DIP 的下部从未被检验。本方案覆盖整个旧窗口矩形。)</summary>
+    private void PostCollapseGuard(Rect oldRectDip) => _ = PostCollapseGuardAsync(oldRectDip);
+
+    private async Task PostCollapseGuardAsync(Rect oldRectDip)
+    {
+        try
+        {
+            await Task.Delay(420); // 等首次清理(DispelDwmGhost 内部 ~150ms)尘埃落定
+            if (_mode != Mode.Free || _dragging || _stripDragging) return; // 又展开了:区域被新窗口盖住,无需验证
+
+            var d = _dpiScale;
+            var r = new RECT
+            {
+                Left = (int)Math.Floor(oldRectDip.Left * d),
+                Top = (int)Math.Floor(oldRectDip.Top * d),
+                Right = (int)Math.Ceiling(oldRectDip.Right * d),
+                Bottom = (int)Math.Ceiling(oldRectDip.Bottom * d),
+            };
+            var w = r.Right - r.Left; var h = r.Bottom - r.Top;
+            if (w <= 0 || h <= 0) return;
+
+            // 排除球矩形(收起后球是唯一合法内容,把它从检验中剔除防误报)
+            var bl = (int)((_cx - BallSz / 2) * d) - r.Left - 8;
+            var bt = (int)((_cy - BallSz / 2) * d) - r.Top - 8;
+            var bw = (int)(BallSz * d) + 16; var bh = (int)(BallSz * d) + 16;
+
+            var dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TimeDot");
+            for (var round = 1; round <= 3; round++)
+            {
+                var a = CaptureZone(r.Left, r.Top, w, h);  // 清理后的现状(残留若在则在此帧)
+                DispelDwmGhost(oldRectDip);                // 再补一轮覆盖清理
+                await Task.Delay(260);
+                if (_mode != Mode.Free || _dragging || _stripDragging) return;
+                var b = CaptureZone(r.Left, r.Top, w, h);  // 二次清理后:应只剩纯背景
+                if (a == null || b == null) return;
+
+                var diff = 0;
+                var diffImg = new byte[w * h * 4];
+                for (var y = 0; y < h; y++)
+                for (var x = 0; x < w; x++)
+                {
+                    if (x >= bl && x < bl + bw && y >= bt && y < bt + bh) continue; // 球区域跳过
+                    var i = (y * w + x) * 4;
+                    var dd = Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]);
+                    if (dd >= 40)
+                    {
+                        diff++;
+                        diffImg[i + 3] = 255; diffImg[i] = 220; diffImg[i + 1] = 40; diffImg[i + 2] = 40;
+                    }
+                }
+
+                if (diff < 200)
+                {
+                    if (round > 1)
+                        System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "ghost.log"),
+                            $"{DateTime.Now:MM-dd HH:mm:ss.fff} 第{round}轮复检通过(残留已清除) diff={diff} 区域=({r.Left},{r.Top})-({r.Right},{r.Bottom})\n");
+                    return; // 区域稳定:首清理后无滞留(或前几轮已清干净)
+                }
+
+                // 两帧有差异 ⇒ 清理前确有滞留像素,已在本轮被清理掉;留证并继续复检直至稳定
+                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "ghost.log"),
+                    $"{DateTime.Now:MM-dd HH:mm:ss.fff} 检出滞留像素 diff={diff} 第{round}轮已补清理 区域=({r.Left},{r.Top})-({r.Right},{r.Bottom})\n");
+                SavePng(System.IO.Path.Combine(dir, $"ghost_stale_{DateTime.Now:HHmmss}.png"), a, w, h);
+                SavePng(System.IO.Path.Combine(dir, $"ghost_diff_{DateTime.Now:HHmmss}.png"), diffImg, w, h);
+            }
+            System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "ghost.log"),
+                $"{DateTime.Now:MM-dd HH:mm:ss.fff} 三轮补清理后仍有滞留像素!请反馈 ghost_stale/ghost_diff 截图\n");
+        }
+        catch { /* 自检尽力而为,不影响主流程 */ }
+    }
+
+    /// <summary>截屏指定物理矩形(含 DWM 合成结果,即肉眼所见),返回 BGRA 像素。</summary>
+    private byte[]? CaptureZone(int x, int y, int w, int h)
+    {
+        var bmi = new BITMAPINFO();
+        bmi.bmiHeader.biSize = Marshal.SizeOf<BITMAPINFOHEADER>();
+        bmi.bmiHeader.biWidth = w; bmi.bmiHeader.biHeight = -h; // top-down
+        bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        var screenDc = GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero) return null;
+        var memDc = IntPtr.Zero; var dib = IntPtr.Zero;
+        try
+        {
+            memDc = CreateCompatibleDC(screenDc);
+            dib = CreateDIBSection(screenDc, ref bmi, DIB_RGB_COLORS, out var bits, IntPtr.Zero, 0);
+            if (dib == IntPtr.Zero || bits == IntPtr.Zero) return null;
+            var old = SelectObject(memDc, dib);
+            BitBlt(memDc, 0, 0, w, h, screenDc, x, y, SRCCOPY);
+            var px = new byte[w * h * 4];
+            Marshal.Copy(bits, px, 0, px.Length);
+            SelectObject(memDc, old);
+            return px;
+        }
+        finally
+        {
+            if (dib != IntPtr.Zero) DeleteObject(dib);
+            if (memDc != IntPtr.Zero) DeleteDC(memDc);
+            ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    private static void SavePng(string path, byte[] px, int w, int h)
+    {
+        var src = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, px, w * 4);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(src));
+        using var fs = System.IO.File.Create(path);
+        enc.Save(fs);
     }
 
     /// <summary>展开态:窗口 = 球 ∪ 面板。优先下展,空间不足翻上;水平夹紧。球保持视觉不动(按 margin 重新对齐)。</summary>
@@ -265,6 +546,28 @@ public partial class MainWindow : Window
         StripHost.Visibility = Visibility.Collapsed;
     }
 
+    /// <summary>快捷回复面板展开态:与记录面板同套路,优先下展、空间不足翻上、水平夹紧。</summary>
+    private void LayoutQuick()
+    {
+        var oldRect = new Rect(Left, Top, ActualWidth, ActualHeight); // 删减条目后的收缩检测(缩窗可能留 DWM 残影)
+        QuickHost.Visibility = Visibility.Visible;
+        QuickHost.Measure(new Size(QuickW, double.PositiveInfinity));
+        var panelH = Math.Min(QuickHost.DesiredSize.Height, WorkArea.Height - 20);
+
+        var ballR = new Rect(_cx - BallSz / 2, _cy - BallSz / 2, BallSz, BallSz);
+        double pTop = ballR.Bottom + 4;
+        if (pTop + panelH > WorkArea.Bottom) pTop = Math.Max(WorkArea.Top + 2, ballR.Top - 4 - panelH);
+        double pLeft = Clamp(_cx - QuickW / 2, WorkArea.Left + 2, WorkArea.Right - QuickW - 2);
+
+        var win = Rect.Union(ballR, new Rect(pLeft, pTop, QuickW, panelH));
+        Width = win.Width; Height = win.Height;
+        Left = win.Left; Top = win.Top;
+        BallHost.Margin = new Thickness(ballR.Left - win.Left, ballR.Top - win.Top, 0, 0);
+        QuickHost.Margin = new Thickness(pLeft - win.Left, pTop - win.Top, 0, 0);
+        StripHost.Visibility = Visibility.Collapsed;
+        if (win.Height < oldRect.Height - 8) DispelDwmGhost(oldRect);
+    }
+
     /// <summary>吸边条目标矩形(纯计算,不应用)。</summary>
     private Rect DockedTarget()
     {
@@ -284,6 +587,9 @@ public partial class MainWindow : Window
         Left = r.Left; Top = r.Top; Width = r.Width; Height = r.Height;
         BallHost.Visibility = Visibility.Collapsed;
         PanelHost.Visibility = Visibility.Collapsed;
+        QuickHost.Visibility = Visibility.Collapsed;
+        TodoHost.Visibility = Visibility.Collapsed;
+        RadialHost.Visibility = Visibility.Collapsed;
         StripHost.Visibility = Visibility.Visible;
         StripHost.Margin = new Thickness(0);
         var vertical = _dockSide is Side.Left or Side.Right;
@@ -347,7 +653,15 @@ public partial class MainWindow : Window
         { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
         if (animate)
         {
-            fade.Completed += (_, _) => { PanelHost.Visibility = Visibility.Collapsed; LayoutBallOnly(); };
+            // 淡出终帧必须真正“渲染并呈现”后才能缩窗:Completed 触发时全透明帧往往
+            // 尚未上屏,立即缩窗会让 DWM 滞留半透明扇区旧帧(残影必现的根因)
+            fade.Completed += async (_, _) =>
+            {
+                await Task.Delay(60); // ~4 个合成帧
+                if (_mode != Mode.Free) return; // 期间用户又打开了别的界面,交给新布局
+                PanelHost.Visibility = Visibility.Collapsed;
+                LayoutBallOnly(); // 内部 wasBig 检测对旧矩形触发残影清理
+            };
             PanelCard.BeginAnimation(OpacityProperty, fade);
         }
         else
@@ -359,11 +673,435 @@ public partial class MainWindow : Window
         SavePosition();
     }
 
+    // ---------- 快捷回复面板(双击球唤出,点击即复制) ----------
+
+    private bool _quickPinned;
+
+    /// <summary>JS 发 dblclick(350ms 内连击两次):直达快捷回复(跳过环形菜单)。</summary>
+    private void WebDblClick()
+    {
+        _lastActivity = DateTime.Now;
+        if (_mode == Mode.Quick)
+        {
+            if (!_quickPinned) CollapseQuick(true);
+            return;
+        }
+        if (_mode == Mode.Expanded) CollapsePanel(false);
+        if (_mode == Mode.Radial) CollapseRadial(true);
+        if (_mode == Mode.Free) ExpandQuick();
+    }
+
+    private void ExpandQuick()
+    {
+        if (_mode != Mode.Free) return; // 吸边态由小条交互负责唤出
+        BallHost.Visibility = Visibility.Visible;
+        _mode = Mode.Quick;
+        LayoutQuick();
+        QuickCard.BeginAnimation(OpacityProperty, null); // 清掉收起时的本地动画,交给展开 storyboard
+        ((Storyboard)FindResource("QuickIn")).Begin(this, true);
+
+        RefreshQuickList();
+        Activate();
+        Keyboard.Focus(QuickSearch);
+        _lastActivity = DateTime.Now;
+    }
+
+    /// <summary>pin 按钮:固定快捷回复面板(失焦/Esc/点球都不收起),再点一次解锁。</summary>
+    private void QuickPinClick(object sender, RoutedEventArgs e)
+    {
+        _quickPinned = !_quickPinned;
+        UpdateQuickPinVisual();
+    }
+
+    private void UpdateQuickPinVisual()
+    {
+        if (BtnQuickPin.Template?.FindName("qic", BtnQuickPin) is System.Windows.Controls.TextBlock ic)
+        {
+            ic.Text = _quickPinned ? "\uE77A" : "\uE718"; // Pinned / Pin
+            ic.Foreground = (Brush)FindResource(_quickPinned ? "Accent" : "TextSub");
+        }
+        BtnQuickPin.ToolTip = _quickPinned ? "取消固定" : "固定面板（失焦不收起）";
+    }
+
+    private void QuickCloseClick(object sender, RoutedEventArgs e) => CollapseQuick(true);
+
+    // ---------- 待办面板(环形菜单唤出) ----------
+
+    private bool _todoPinned;
+
+    /// <summary>环形菜单“待办”扇区 → 展开待办面板。</summary>
+    private void ExpandTodo()
+    {
+        if (_mode != Mode.Free) return;
+        BallHost.Visibility = Visibility.Visible;
+        _mode = Mode.Todo;
+        LayoutTodo();
+        TodoCard.BeginAnimation(OpacityProperty, null);
+        ((Storyboard)FindResource("TodoIn")).Begin(this, true);
+
+        RefreshTodoList();
+        Activate();
+        Keyboard.Focus(TodoInput);
+        _lastActivity = DateTime.Now;
+    }
+
+    /// <summary>待办面板展开态:与其他面板同套路,优先下展、空间不足翻上、水平夹紧。</summary>
+    private void LayoutTodo()
+    {
+        var oldRect = new Rect(Left, Top, ActualWidth, ActualHeight); // 删减条目后的收缩检测(缩窗可能留 DWM 残影)
+        TodoHost.Visibility = Visibility.Visible;
+        TodoHost.Measure(new Size(TodoW, double.PositiveInfinity));
+        var panelH = Math.Min(TodoHost.DesiredSize.Height, WorkArea.Height - 20);
+
+        var ballR = new Rect(_cx - BallSz / 2, _cy - BallSz / 2, BallSz, BallSz);
+        double pTop = ballR.Bottom + 4;
+        if (pTop + panelH > WorkArea.Bottom) pTop = Math.Max(WorkArea.Top + 2, ballR.Top - 4 - panelH);
+        double pLeft = Clamp(_cx - TodoW / 2, WorkArea.Left + 2, WorkArea.Right - TodoW - 2);
+
+        var win = Rect.Union(ballR, new Rect(pLeft, pTop, TodoW, panelH));
+        Width = win.Width; Height = win.Height;
+        Left = win.Left; Top = win.Top;
+        BallHost.Margin = new Thickness(ballR.Left - win.Left, ballR.Top - win.Top, 0, 0);
+        TodoHost.Margin = new Thickness(pLeft - win.Left, pTop - win.Top, 0, 0);
+        StripHost.Visibility = Visibility.Collapsed;
+        if (win.Height < oldRect.Height - 8) DispelDwmGhost(oldRect);
+    }
+
+    /// <summary>pin 按钮:固定待办面板(失焦/Esc/点球都不收起),再点一次解锁。</summary>
+    private void TodoPinClick(object sender, RoutedEventArgs e)
+    {
+        _todoPinned = !_todoPinned;
+        UpdateTodoPinVisual();
+    }
+
+    private void UpdateTodoPinVisual()
+    {
+        if (BtnTodoPin.Template?.FindName("tic", BtnTodoPin) is TextBlock ic)
+        {
+            ic.Text = _todoPinned ? "\uE77A" : "\uE718"; // Pinned / Pin
+            ic.Foreground = (Brush)FindResource(_todoPinned ? "Accent" : "TextSub");
+        }
+        BtnTodoPin.ToolTip = _todoPinned ? "取消固定" : "固定面板（失焦不收起）";
+    }
+
+    private void TodoCloseClick(object sender, RoutedEventArgs e) => CollapseTodo(true);
+
+    private void CollapseTodo(bool animate)
+    {
+        if (_mode != Mode.Todo) return;
+        if (_todoPinned) { _todoPinned = false; UpdateTodoPinVisual(); } // 显式收起时解锁
+        _mode = Mode.Free;
+        StartLoops();
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(110))
+        { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+        if (animate)
+        {
+            // 同 CollapsePanel:等淡出终帧真正呈现后再缩窗(防 DWM 残影)
+            fade.Completed += async (_, _) =>
+            {
+                await Task.Delay(60);
+                if (_mode != Mode.Free) return;
+                TodoHost.Visibility = Visibility.Collapsed;
+                LayoutBallOnly(); // 内部 wasBig 检测对旧矩形触发残影清理
+            };
+            TodoCard.BeginAnimation(OpacityProperty, fade);
+        }
+        else
+        {
+            TodoCard.BeginAnimation(OpacityProperty, null);
+            TodoHost.Visibility = Visibility.Collapsed;
+            LayoutBallOnly();
+        }
+        SavePosition();
+    }
+
+    // ---------- 环形菜单(单击球唤出,扇区由代码生成) ----------
+
+    /// <summary>扇区定义:角度范围以“正右方为 0°、顺时针为正”。</summary>
+    private sealed record RadialSector(double StartDeg, double EndDeg, string Icon, string Label, string Tip)
+    {
+        public double MidDeg => (StartDeg + EndDeg) / 2;
+    }
+
+    /// <summary>三块扇区铺满整圈(各 114°、间隙 6°):视觉是一圈被切开的圆环,而非几块漂浮的弧岛。</summary>
+    private static readonly RadialSector[] RadialSectors =
+    {
+        new(-147, -33, "\uE73E", "待办", "待办清单 · 添加 / 勾选完成"),  // 居中于正上(12 点)
+        new(-27, 87, "\uE823", "速记", "工时速记 · 计时与记录"),        // 居中于右下(4~5 点)
+        new(93, 207, "\uE8C8", "回复", "快捷回复 · 点击即复制"),        // 居中于左侧(9 点)
+    };
+
+    /// <summary>单击球:展开环形菜单;再单击收起。</summary>
+    private void ExpandRadial()
+    {
+        if (_mode != Mode.Free) return;
+        // 真球(WebView2)的方形 HWND 在 Win32 层盖住 WPF 渲染——斜向扇区内缘
+        // 会被球光晕方形吃掉。展开期间撤下真球,由替身球无缝顶替中心。
+        BallHost.Visibility = Visibility.Collapsed;
+        BallStandin.Visibility = Visibility.Visible;
+        StartStandinBreath();
+        _mode = Mode.Radial;
+        LayoutRadial();
+        RadialCardOpacityReset();
+        ((Storyboard)FindResource("RadialIn")).Begin(this, true);
+        _lastActivity = DateTime.Now;
+    }
+
+    /// <summary>替身球呼吸(弥补真球动画;收起时停止)。</summary>
+    private void StartStandinBreath()
+    {
+        var breath = new DoubleAnimation(1, 1.03, TimeSpan.FromSeconds(1.7))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+        };
+        StandinBreath.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, breath);
+        StandinBreath.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, breath);
+    }
+
+    private void StopStandinBreath()
+    {
+        StandinBreath.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, null);
+        StandinBreath.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, null);
+    }
+
+    /// <summary>清掉收起时的本地动画并复位透明度与缩放(交给 RadialIn)。</summary>
+    private void RadialCardOpacityReset()
+    {
+        RadialHost.BeginAnimation(OpacityProperty, null);
+        RadialScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        RadialScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+    }
+
+    /// <summary>环形菜单布局:窗口为以球为中心的正方形,扇区画在 Canvas 上。</summary>
+    private void LayoutRadial()
+    {
+        RadialHost.Visibility = Visibility.Visible;
+        const double size = 2 * (BallSz / 2 + RadialOut + RadialPad); // 球心到窗口边的直径(含投影余量)
+        Width = size; Height = size;
+        Left = _cx - size / 2; Top = _cy - size / 2;
+        BallHost.Margin = new Thickness((size - BallSz) / 2); // 球居中(收起恢复时仍对齐)
+        BallStandin.Margin = new Thickness((size - 70) / 2);   // 替身球(70px)同圆心居中
+        RadialHost.Margin = new Thickness(0);
+        RadialCanvas.Width = size; RadialCanvas.Height = size;
+        PanelHost.Visibility = Visibility.Collapsed;
+        QuickHost.Visibility = Visibility.Collapsed;
+        TodoHost.Visibility = Visibility.Collapsed;
+        StripHost.Visibility = Visibility.Collapsed;
+        BuildRadialSectors();
+    }
+
+    /// <summary>把扇区列表画成 Canvas 上的可点区域:整圈环形分块,带描边与投影,
+    /// 与球之间留出明显缝隙——此前用无描边的 Border 裁剪,奶白填充与球融成一片,
+    /// 且三块 60° 小弧间隙过大,看着像漂浮的箭头块(“遮罩没做好”的观感来源)。</summary>
+    private void BuildRadialSectors()
+    {
+        RadialCanvas.Children.Clear();
+        const double c = BallSz / 2 + RadialOut + RadialPad;     // 画布中心(球心)
+        const double r0 = 50, r1 = BallSz / 2 + RadialOut - 4;   // 内缘与球留 8px 缝隙,外缘留边
+
+        var normal = new SolidColorBrush(Color.FromArgb(0xE6, 0xF7, 0xF5, 0xEF)); // 纸感常亮
+        var hover = new SolidColorBrush(Color.FromArgb(0xCC, 0xC0, 0x45, 0x22));  // 朱砂高亮
+        var stroke = new SolidColorBrush(Color.FromArgb(0x4D, 0xC0, 0x45, 0x22)); // 与小条/气泡同款描边
+        var ink = new SolidColorBrush(Color.FromRgb(0x26, 0x23, 0x1E));
+        var accent = new SolidColorBrush(Color.FromRgb(0xC0, 0x45, 0x22));
+        var cream = new SolidColorBrush(Color.FromRgb(0xF7, 0xF5, 0xEF));
+
+        foreach (var s in RadialSectors)
+        {
+            var sector = new WpfPath
+            {
+                Data = SectorGeometry(c, c, r0, r1, s.StartDeg, s.EndDeg),
+                Fill = normal,
+                Stroke = stroke,
+                StrokeThickness = 1,
+                StrokeLineJoin = PenLineJoin.Round,
+                Cursor = Cursors.Hand,
+                ToolTip = s.Tip,
+                Effect = new DropShadowEffect
+                {
+                    Color = Colors.Black, BlurRadius = 14, ShadowDepth = 4,
+                    Opacity = 0.24, Direction = 270,
+                },
+            };
+            sector.MouseLeftButtonUp += (_, _) => SectorOpen(s);
+
+            // 扇区标签:图标 + 文字,摆在扇区中点角度上;不参与命中,悬停时随扇区换成奶白
+            var iconTb = new TextBlock
+            {
+                Text = s.Icon, FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 13, Foreground = accent, VerticalAlignment = VerticalAlignment.Center,
+            };
+            var textTb = new TextBlock
+            {
+                Text = s.Label, FontSize = 12, FontWeight = FontWeights.SemiBold,
+                Foreground = ink, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+            };
+            var label = new StackPanel { Orientation = Orientation.Horizontal };
+            label.Children.Add(iconTb);
+            label.Children.Add(textTb);
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var mid = RadialPoint(c, c, (r0 + r1) / 2, s.MidDeg);
+            var lb = new Border { Child = label, IsHitTestVisible = false };
+            Canvas.SetLeft(lb, mid.X - label.DesiredSize.Width / 2);
+            Canvas.SetTop(lb, mid.Y - label.DesiredSize.Height / 2);
+
+            sector.MouseEnter += (_, _) =>
+            {
+                sector.Fill = hover;
+                iconTb.Foreground = cream;
+                textTb.Foreground = cream;
+            };
+            sector.MouseLeave += (_, _) =>
+            {
+                sector.Fill = normal;
+                iconTb.Foreground = accent;
+                textTb.Foreground = ink;
+            };
+
+            RadialCanvas.Children.Add(sector);
+            RadialCanvas.Children.Add(lb);
+        }
+    }
+
+    /// <summary>环形扇区几何:外弧顺时针、内弧逆时针闭合。</summary>
+    private static StreamGeometry SectorGeometry(double cx, double cy, double r0, double r1, double startDeg, double endDeg)
+    {
+        var geo = new StreamGeometry();
+        using (var dc = geo.Open())
+        {
+            dc.BeginFigure(RadialPoint(cx, cy, r1, startDeg), true, true);
+            dc.ArcTo(RadialPoint(cx, cy, r1, endDeg), new Size(r1, r1), 0, false, SweepDirection.Clockwise, true, true);
+            dc.LineTo(RadialPoint(cx, cy, r0, endDeg), true, false);
+            dc.ArcTo(RadialPoint(cx, cy, r0, startDeg), new Size(r0, r0), 0, false, SweepDirection.Counterclockwise, true, true);
+        }
+        geo.Freeze();
+        return geo;
+    }
+
+    private static Point RadialPoint(double cx, double cy, double r, double deg)
+    {
+        var rad = deg * Math.PI / 180;
+        return new Point(cx + r * Math.Cos(rad), cy + r * Math.Sin(rad));
+    }
+
+    /// <summary>点选扇区:淡出菜单后进入对应功能页(几何变化与扇区消失隔帧,防残影)。</summary>
+    private void SectorOpen(RadialSector s)
+    {
+        if (_mode != Mode.Radial) return;
+        CollapseRadial(true, () =>
+        {
+            switch (s.Label)
+            {
+                case "待办": ExpandTodo(); break;
+                case "速记": ExpandPanel(); break;
+                case "回复": ExpandQuick(); break;
+            }
+        });
+    }
+
+    /// <summary>收起环形菜单。followUp:收起后立即进入的功能页——其布局自带窗口几何,
+    /// 跳过中间缩球(少一次 resize)。淡出与几何变化隔一渲染帧:同帧内“清像素+缩窗”
+    /// 会让 DWM 把含扇区的旧帧滞留在窗口外区域(图形残留)。</summary>
+    private void CollapseRadial(bool animate, Action? followUp = null)
+    {
+        if (_mode != Mode.Radial) return;
+        _mode = Mode.Free;
+        // 真球归位、替身退场(瞬间无缝:两者同圆心同尺寸)
+        BallStandin.Visibility = Visibility.Collapsed;
+        StopStandinBreath();
+        BallHost.Visibility = Visibility.Visible;
+        StartLoops();
+
+        void Finish()
+        {
+            if (_mode == Mode.Radial) return; // 收尾前用户又展开了环形:本次收起作废
+            var oldRadial = new Rect(Left, Top, Width, Height); // 扇区刚淡出后的旧环形矩形
+            RadialHost.Visibility = Visibility.Collapsed;
+            if (followUp != null)
+            {
+                followUp(); // followUp 自带布局与模式切换
+                // 直达功能页:窗口从环形矩形直接变形为面板矩形,被遗弃的环形区域
+                // (面板矩形盖不住的上缘条带)此前无人清理——补一次覆盖清理,
+                // 否则该区域的扇区旧帧可能滞留成 DWM 残影(收起面板时也不会再覆盖它)
+                var newRect = new Rect(Left, Top, Width, Height);
+                if (!newRect.Contains(oldRadial)) DispelDwmGhost(oldRadial);
+            }
+            else if (_mode == Mode.Free) LayoutBallOnly(); // 内部 wasBig 检测对旧矩形触发残影清理
+        }
+
+        if (animate)
+        {
+            // GPU 动画:淡出同时向球心缩小(视觉上被吸进球里),全程不逐帧改窗口尺寸,
+            // 避免逐帧 resize(拖着 WebView2 一起缩)造成的卡顿感;终帧后再一次性缩窗 + 清理
+            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(120))
+            { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+            var shrinkX = new DoubleAnimation(1, 0.85, TimeSpan.FromMilliseconds(120))
+            { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+            var shrinkY = new DoubleAnimation(1, 0.85, TimeSpan.FromMilliseconds(120))
+            { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+            // 同 CollapsePanel:Completed 触发时全透明帧往往尚未上屏,必须真实等待
+            // ~4 个合成帧再改窗口几何,否则 DWM 滞留半透明扇区旧帧(点开再点收必现残影)
+            fade.Completed += async (_, _) =>
+            {
+                await Task.Delay(60);
+                Finish();
+            };
+            RadialHost.BeginAnimation(OpacityProperty, fade);
+            RadialScale.BeginAnimation(ScaleTransform.ScaleXProperty, shrinkX);
+            RadialScale.BeginAnimation(ScaleTransform.ScaleYProperty, shrinkY);
+        }
+        else if (followUp != null)
+        {
+            RadialHost.BeginAnimation(OpacityProperty, null);
+            Dispatcher.BeginInvoke(DispatcherPriority.Render, Finish);
+        }
+        else
+        {
+            RadialHost.BeginAnimation(OpacityProperty, null);
+            RadialHost.Visibility = Visibility.Collapsed;
+            LayoutBallOnly();
+        }
+        SavePosition();
+    }
+    private void CollapseQuick(bool animate)
+    {
+        if (_mode != Mode.Quick) return;
+        if (_quickPinned) { _quickPinned = false; UpdateQuickPinVisual(); } // 显式收起时解锁
+        _mode = Mode.Free;
+        StartLoops(); // 恢复呼吸动画(小球窗口面,开销可忽略)
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(110))
+        { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+        if (animate)
+        {
+            // 同 CollapsePanel:等淡出终帧真正呈现后再缩窗(防 DWM 残影)
+            fade.Completed += async (_, _) =>
+            {
+                await Task.Delay(60);
+                if (_mode != Mode.Free) return;
+                QuickHost.Visibility = Visibility.Collapsed;
+                LayoutBallOnly(); // 内部 wasBig 检测对旧矩形触发残影清理
+            };
+            QuickCard.BeginAnimation(OpacityProperty, fade);
+        }
+        else
+        {
+            QuickCard.BeginAnimation(OpacityProperty, null);
+            QuickHost.Visibility = Visibility.Collapsed;
+            LayoutBallOnly();
+        }
+        SavePosition();
+    }
+
     // ---------- 吸边 ----------
 
     private void EnterDocked(bool animate)
     {
         if (_mode == Mode.Expanded) CollapsePanel(false);
+        if (_mode == Mode.Quick) CollapseQuick(false);
+        if (_mode == Mode.Todo) CollapseTodo(false);
+        if (_mode == Mode.Radial) CollapseRadial(false);
         _mode = Mode.Docked;
         StopLoops();
         BallHost.Visibility = Visibility.Collapsed;
@@ -484,6 +1222,9 @@ public partial class MainWindow : Window
                 if (p >= 1) break;
                 await Task.Delay(12);
             }
+            // 动画后新矩形未完全覆盖旧矩形(吸附↔球互切、面板翻上翻下都会缩小或平移):
+            // 被遗弃的旧区域可能滞留 DWM 旧帧(如小条残影贴在球旁),用覆盖窗强制重合成
+            if (!to.Contains(from)) DispelDwmGhost(from);
         }
         finally { if (gen == _animGen) _animBusy = false; }
     }
@@ -686,6 +1427,8 @@ public partial class MainWindow : Window
                             Dispatcher.BeginInvoke(() => HoverScale(1.0)); break;
                         case "move": // 球上移动,续防自动吸边
                             Dispatcher.BeginInvoke(() => _lastActivity = DateTime.Now); break;
+                        case "dblclick": // 双击球 → 快捷回复面板
+                            Dispatcher.BeginInvoke(WebDblClick); break;
                     }
                 }
                 catch { /* 解析失败静默忽略 */ }
