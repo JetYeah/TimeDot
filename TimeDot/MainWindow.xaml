@@ -150,6 +150,31 @@
             </Setter>
         </Style>
 
+        <!-- 批量操作小按钮(全选/隐藏/恢复/删除):与筛选芯片同族,禁用态置灰 -->
+        <Style x:Key="BatchAct" TargetType="Button">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="b" CornerRadius="8" Background="#0A000000" Padding="9,3">
+                            <TextBlock x:Name="t" Text="{TemplateBinding Content}" FontSize="10.5"
+                                       Foreground="{StaticResource TextSub}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="b" Property="Background" Value="#16000000"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="b" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- 标签建议芯片(气泡内可点选的历史标签) -->
         <Style x:Key="SuggestChip" TargetType="Button">
             <Setter Property="Focusable" Value="False"/>
@@ -188,6 +213,12 @@
         </Style>
     </Window.Resources>
 
+    <!-- Background 默认 x:Null;收起球态时由代码动态换成 alpha=1/255 的洗刷刷子
+         (SetScrub,见 MainWindow.xaml.cs):非空背景会被真实绘制,全窗重渲染时把
+         客户区每个角落重写为近全透明,冲掉重定向表面里滞留的旧帧像素(右下角骑角
+         残影的根治手段)。只在球独占窗口时开——此时 WebView2 HWND 盖满全窗,这层
+         背景仅在球的透明四角露出,肉眼不可见;其余状态(环形菜单/面板/吸边条)必须
+         关闭,否则裸露的透明区域会把背景透出来,在玻璃合成下染成可见的方块。 -->
     <Grid x:Name="Root" Background="{x:Null}">
 
         <!-- ============ 悬浮球(emotion-ball via WebView2) ============ -->
@@ -430,8 +461,9 @@
                             </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
+                                        <!-- 与待办卡片同风格:常态浅底 + 发丝描边,行间留白形成卡片分隔 -->
                                         <Border x:Name="Row" CornerRadius="10" Padding="9,8" Margin="0,0,0,7"
-                                                Background="Transparent" BorderBrush="Transparent"
+                                                Background="#0A000000" BorderBrush="{StaticResource Hairline}"
                                                 BorderThickness="1" Tag="{Binding}">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
@@ -687,14 +719,17 @@
                                             </Grid>
                                         </Border>
                                         <DataTemplate.Triggers>
+                                            <!-- 悬停态与进行中同时命中时,后声明的进行中触发器胜出:
+                                                 计时中的卡片保持强调底色,不会悬停后褪回普通悬停色 -->
+                                            <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Row" Property="Background" Value="#16C04522"/>
+                                                <Setter TargetName="Row" Property="BorderBrush" Value="#59C04522"/>
+                                            </Trigger>
                                             <DataTrigger Binding="{Binding IsRunning}" Value="True">
-                                                <Setter TargetName="Row" Property="Background" Value="#0DC04522"/>
+                                                <Setter TargetName="Row" Property="Background" Value="#12C04522"/>
                                                 <Setter TargetName="Row" Property="BorderBrush" Value="{StaticResource AccentDim}"/>
                                                 <Setter TargetName="dur" Property="Foreground" Value="{StaticResource Accent}"/>
                                             </DataTrigger>
-                                            <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Row" Property="Background" Value="#0A000000"/>
-                                            </Trigger>
                                         </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -719,7 +754,9 @@
             </Border>
         </Border>
 
-        <!-- ============ 环形菜单(单击球唤出,扇区由代码生成) ============ -->
+        <!-- ============ 环形菜单(单击球唤出,扇区由代码生成) ============
+             真球(WebView2)在环形期间不隐藏:扇区内缘让出了球方块,且代码里给本容器设了
+             “整窗减去球方块外接圆”的 Clip——方块之内永远没有 WPF 像素(见 ExpandRadial)。 -->
         <Grid x:Name="RadialHost" Visibility="Collapsed" Opacity="0" HorizontalAlignment="Left"
               VerticalAlignment="Top" IsHitTestVisible="True">
             <Canvas x:Name="RadialCanvas" RenderTransformOrigin="0.5,0.5">
@@ -729,29 +766,8 @@
             </Canvas>
         </Grid>
 
-        <!-- ============ 球替身(环形菜单期间顶替真球) ============
-             真球是 WebView2,其方形 HWND 在 Win32 层永远盖住 WPF 渲染——
-             环形展开时若不撤下,斜向扇区的内缘会被球光晕方形吃掉。
-             替身不参与 RadialHost 淡入:顶替/恢复都是瞬间无缝切换。 -->
-        <Grid x:Name="BallStandin" Visibility="Collapsed" Width="70" Height="70"
-              HorizontalAlignment="Left" VerticalAlignment="Top" Cursor="Hand" ToolTip="收起菜单">
-            <Ellipse Fill="#FFFCF9F2" Stroke="#2626231E" StrokeThickness="1">
-                <Ellipse.Effect>
-                    <DropShadowEffect Color="#000000" BlurRadius="12" ShadowDepth="3" Opacity="0.16" Direction="270"/>
-                </Ellipse.Effect>
-            </Ellipse>
-            <!-- 两枚墨色竖条眼(待机放空神态) -->
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Rectangle Width="4.5" Height="13" RadiusX="2.25" RadiusY="2.25" Fill="#FF26231E"/>
-                <Rectangle Width="4.5" Height="13" RadiusX="2.25" RadiusY="2.25" Fill="#FF26231E" Margin="7.5,0,0,0"/>
-            </StackPanel>
-            <Grid.RenderTransform>
-                <ScaleTransform x:Name="StandinBreath"/>
-            </Grid.RenderTransform>
-        </Grid>
-
         <!-- ============ 待办面板(环形菜单唤出) ============ -->
-        <Border x:Name="TodoHost" Visibility="Collapsed" Width="342" HorizontalAlignment="Left"
+        <Border x:Name="TodoHost" Visibility="Collapsed" Width="460" HorizontalAlignment="Left"
                 VerticalAlignment="Top" Margin="0,0,0,0">
             <Border x:Name="TodoCard" CornerRadius="14" Opacity="0"
                     Background="{StaticResource PanelBg}" BorderBrush="{StaticResource Hairline}"
@@ -768,6 +784,8 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
                     <!-- 头部 -->
@@ -781,6 +799,88 @@
                                        Foreground="{StaticResource TextFaint}" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <!-- 到期提醒:当前提前量 + 铃铛设置入口 -->
+                            <TextBlock x:Name="TodoRemindLabel" Text="提前30分" FontSize="9.5"
+                                       Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="0,1,2,0"/>
+                            <Button x:Name="BtnTodoRemind" Click="TodoRemindClick" Cursor="Hand" Focusable="False"
+                                    ToolTip="到期提醒设置">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="b" Background="Transparent" CornerRadius="5" Padding="5,3">
+                                            <TextBlock Text="&#xE7ED;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+                                                       Foreground="{StaticResource TextSub}"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="b" Property="Background" Value="#12000000"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                            <!-- 热力图开关:近一年完成历史 每日/每周/累计;激活态由代码点亮 hb 遮罩层 -->
+                            <Button x:Name="BtnTodoHeat" Click="TodoHeatClick" Cursor="Hand" Focusable="False"
+                                    ToolTip="完成热力图：近一年每日 / 每周 / 累计">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="hb" CornerRadius="9" Background="#0A000000" Padding="8,3" Margin="2,0,4,0">
+                                            <Grid>
+                                                <Border x:Name="hab" CornerRadius="9" Background="{StaticResource Accent}"
+                                                        Opacity="0" Margin="-8,-3"/>
+                                                <TextBlock x:Name="hbt" Text="热力" FontSize="10.5"
+                                                           Foreground="{StaticResource TextSub}"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="hb" Property="Background" Value="#16000000"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                            <!-- 周报开关:本周完成汇总 + AI 生成周报;激活态由代码点亮 rb 遮罩层 -->
+                            <Button x:Name="BtnTodoReport" Click="TodoReportClick" Cursor="Hand" Focusable="False"
+                                    ToolTip="周报模式：本周完成汇总 / AI 生成周报">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="rb" CornerRadius="9" Background="#0A000000" Padding="8,3" Margin="2,0,4,0">
+                                            <Grid>
+                                                <Border x:Name="rab" CornerRadius="9" Background="{StaticResource Accent}"
+                                                        Opacity="0" Margin="-8,-3"/>
+                                                <TextBlock x:Name="rbt" Text="周报" FontSize="10.5"
+                                                           Foreground="{StaticResource TextSub}"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="rb" Property="Background" Value="#16000000"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                            <!-- 批量模式开关:多选隐藏/恢复/删除;激活态由代码点亮 ab 遮罩层 -->
+                            <Button x:Name="BtnTodoBatch" Click="TodoBatchClick" Cursor="Hand" Focusable="False"
+                                    ToolTip="批量模式：多选隐藏 / 恢复 / 删除">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="bb" CornerRadius="9" Background="#0A000000" Padding="8,3" Margin="2,0,4,0">
+                                            <Grid>
+                                                <Border x:Name="ab" CornerRadius="9" Background="{StaticResource Accent}"
+                                                        Opacity="0" Margin="-8,-3"/>
+                                                <TextBlock x:Name="bbt" Text="批量" FontSize="10.5"
+                                                           Foreground="{StaticResource TextSub}"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="bb" Property="Background" Value="#16000000"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
                             <Button x:Name="BtnTodoPin" Click="TodoPinClick" Cursor="Hand" Focusable="False"
                                     ToolTip="固定面板（失焦不收起）">
                                 <Button.Template>
@@ -815,55 +915,325 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- 新增(回车添加) -->
-                    <Grid Grid.Row="1" Margin="0,0,0,9">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
+                    <!-- 新增(回车添加);编辑态与批量态下隐藏;时钟钮展开截止/人员附加信息(随添加生效) -->
+                    <StackPanel x:Name="TodoAddArea" Grid.Row="1" Margin="0,0,0,9">
                         <Grid>
-                            <Border Style="{StaticResource FieldShell}" Height="32">
-                                <TextBox x:Name="TodoInput" VerticalContentAlignment="Center" BorderThickness="0"
-                                         Background="Transparent" FontSize="12"
-                                         Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
-                                         KeyDown="TodoInputKeyDown"/>
-                            </Border>
-                            <TextBlock Text="新待办,回车添加" IsHitTestVisible="False" FontSize="11"
-                                       Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Text, ElementName=TodoInput}" Value="">
-                                                <Setter Property="Visibility" Value="Visible"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid>
+                                <Border Style="{StaticResource FieldShell}" Height="40">
+                                    <TextBox x:Name="TodoInput" VerticalContentAlignment="Center" BorderThickness="0"
+                                             Background="Transparent" FontSize="12" TextWrapping="Wrap"
+                                             Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                             KeyDown="TodoInputKeyDown"/>
+                                </Border>
+                                <TextBlock Text="新待办，回车添加 · Shift+Enter 换行，多行一次入库" IsHitTestVisible="False" FontSize="11"
+                                           Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Text, ElementName=TodoInput}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                            <Button x:Name="BtnTodoAddOpts" Grid.Column="1" Click="TodoAddOptsClick" Cursor="Hand" Margin="6,0,0,0" Focusable="False"
+                                    ToolTip="设置截止时间 / 相关人员（随添加生效）">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="b" CornerRadius="7" Background="#0A000000"
+                                                BorderBrush="{StaticResource Hairline}" BorderThickness="1" Width="32" Height="32">
+                                            <TextBlock x:Name="aoi" Text="&#xE823;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                                       Foreground="{StaticResource TextSub}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="b" Property="Background" Value="#16000000"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                            <Button Grid.Column="2" Click="TodoAddClick" Cursor="Hand" Margin="6,0,0,0" Focusable="False"
+                                    ToolTip="添加">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="b" CornerRadius="7" Background="#12C04522"
+                                                BorderBrush="#33C04522" BorderThickness="1" Width="32" Height="32">
+                                            <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                                       Foreground="{StaticResource Accent}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="b" Property="Background" Value="#26C04522"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
                         </Grid>
-                        <Button Grid.Column="1" Click="TodoAddClick" Cursor="Hand" Margin="6,0,0,0" Focusable="False"
-                                ToolTip="添加">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border x:Name="b" CornerRadius="7" Background="#12C04522"
-                                            BorderBrush="#33C04522" BorderThickness="1" Width="32" Height="32">
-                                        <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                                   Foreground="{StaticResource Accent}"
-                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <!-- 添加附加信息(时钟钮展开):与编辑卡同口径的截止/人员输入 + 快捷芯片;收起清空 -->
+                        <Grid x:Name="TodoAddOpts" Visibility="Collapsed" Margin="0,6,0,0">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,4,0">
+                                        <TextBlock Text="截止时间（留空 = 不提醒）" FontSize="9.5"
+                                                   Foreground="{StaticResource TextFaint}" Margin="1,0,0,2"/>
+                                        <Grid>
+                                            <Border Style="{StaticResource FieldShell}" Height="28">
+                                                <TextBox x:Name="TodoAddDue" VerticalContentAlignment="Center" BorderThickness="0"
+                                                         Background="Transparent" FontSize="11.5"
+                                                         Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"/>
+                                            </Border>
+                                            <TextBlock Text="明天 9:00 / 12-05 18:00" IsHitTestVisible="False" FontSize="10.5"
+                                                       Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Text, ElementName=TodoAddDue}" Value="">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                        <TextBlock Text="相关人员" FontSize="9.5"
+                                                   Foreground="{StaticResource TextFaint}" Margin="1,0,0,2"/>
+                                        <Grid>
+                                            <Border Style="{StaticResource FieldShell}" Height="28">
+                                                <TextBox x:Name="TodoAddPeople" VerticalContentAlignment="Center" BorderThickness="0"
+                                                         Background="Transparent" FontSize="11.5"
+                                                         Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"/>
+                                            </Border>
+                                            <TextBlock Text="张三, 李四（逗号分隔）" IsHitTestVisible="False" FontSize="10.5"
+                                                       Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Text, ElementName=TodoAddPeople}" Value="">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,6,0,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Style="{StaticResource BatchAct}" Content="今天 18:00" Tag="today18" Click="TodoAddDueQuickClick"/>
+                                        <Button Style="{StaticResource BatchAct}" Content="明天 09:00" Tag="tomorrow9" Click="TodoAddDueQuickClick"/>
+                                        <Button Style="{StaticResource BatchAct}" Content="+1 小时" Tag="plus1h" Click="TodoAddDueQuickClick"/>
+                                        <Button Style="{StaticResource BatchAct}" Content="清除" Tag="clear" Click="TodoAddDueQuickClick"
+                                                ToolTip="清除截止时间（不再着色与提醒）"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="TodoAddHint" Text="" FontSize="10"
+                                               Foreground="{StaticResource Danger}" HorizontalAlignment="Right"
+                                               VerticalAlignment="Center"/>
+                                </Grid>
+                                <!-- 标签:常驻芯片点选(多选) + 自填回车收为选中;随添加生效,收起清空 -->
+                                <StackPanel Margin="0,6,0,0">
+                                    <TextBlock Text="标签（可多选 / 自填，留空 = 不带）" FontSize="9.5"
+                                               Foreground="{StaticResource TextFaint}" Margin="1,0,0,2"/>
+                                    <WrapPanel x:Name="TodoAddTagChips"/>
+                                    <Grid Margin="0,4,0,0">
+                                        <Border Style="{StaticResource FieldShell}" Height="28">
+                                            <TextBox x:Name="TodoAddTags" VerticalContentAlignment="Center" BorderThickness="0"
+                                                     Background="Transparent" FontSize="11.5"
+                                                     Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                                     KeyDown="TodoAddTagsKeyDown"/>
+                                        </Border>
+                                        <TextBlock Text="自填标签，回车收为选中（逗号分隔多个）" IsHitTestVisible="False" FontSize="10.5"
+                                                   Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=TodoAddTags}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- 编辑卡(行尾铅笔唤出:内容/截止/人员;与新增区同位互斥) -->
+                    <Border x:Name="TodoEditCard" Grid.Row="1" Visibility="Collapsed" Margin="0,0,0,9"
+                            CornerRadius="9" Background="#0DC04522" BorderBrush="#33C04522" BorderThickness="1"
+                            Padding="10,8">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <TextBlock Text="编辑待办" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{StaticResource Accent}"/>
+                                <TextBlock x:Name="TodoEditHint" Text="" FontSize="10"
+                                           Foreground="{StaticResource Danger}" HorizontalAlignment="Right"
+                                           VerticalAlignment="Center"/>
+                            </Grid>
+                            <Border Style="{StaticResource FieldShell}" Padding="8,4">
+                                <TextBox x:Name="TodoEditText" BorderThickness="0" Background="Transparent" FontSize="12"
+                                         TextWrapping="Wrap" AcceptsReturn="True" Height="48"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"/>
+                            </Border>
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,4,0">
+                                    <TextBlock Text="截止时间（留空 = 不提醒）" FontSize="9.5"
+                                               Foreground="{StaticResource TextFaint}" Margin="1,0,0,2"/>
+                                    <Grid>
+                                        <Border Style="{StaticResource FieldShell}" Height="28">
+                                            <TextBox x:Name="TodoEditDue" VerticalContentAlignment="Center" BorderThickness="0"
+                                                     Background="Transparent" FontSize="11.5"
+                                                     Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"/>
+                                        </Border>
+                                        <TextBlock Text="明天 9:00 / 12-05 18:00" IsHitTestVisible="False" FontSize="10.5"
+                                                   Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=TodoEditDue}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                    <TextBlock Text="相关人员" FontSize="9.5"
+                                               Foreground="{StaticResource TextFaint}" Margin="1,0,0,2"/>
+                                    <Grid>
+                                        <Border Style="{StaticResource FieldShell}" Height="28">
+                                            <TextBox x:Name="TodoEditPeople" VerticalContentAlignment="Center" BorderThickness="0"
+                                                     Background="Transparent" FontSize="11.5"
+                                                     Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"/>
+                                        </Border>
+                                        <TextBlock Text="张三, 李四（逗号分隔）" IsHitTestVisible="False" FontSize="10.5"
+                                                   Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=TodoEditPeople}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                </StackPanel>
+                            </Grid>
+                            <!-- 标签行:与添加区同构(回填已有标签,可改可删) -->
+                            <StackPanel Margin="0,6,0,0">
+                                <TextBlock Text="标签（可多选 / 自填）" FontSize="9.5"
+                                           Foreground="{StaticResource TextFaint}" Margin="1,0,0,2"/>
+                                <WrapPanel x:Name="TodoEditTagChips"/>
+                                <Grid Margin="0,4,0,0">
+                                    <Border Style="{StaticResource FieldShell}" Height="28">
+                                        <TextBox x:Name="TodoEditTags" VerticalContentAlignment="Center" BorderThickness="0"
+                                                 Background="Transparent" FontSize="11.5"
+                                                 Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                                 KeyDown="TodoEditTagsKeyDown"/>
                                     </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="b" Property="Background" Value="#26C04522"/>
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
-                        </Button>
+                                    <TextBlock Text="自填标签，回车收为选中（逗号分隔多个）" IsHitTestVisible="False" FontSize="10.5"
+                                               Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Text, ElementName=TodoEditTags}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </StackPanel>
+                            <Grid Margin="0,7,0,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Style="{StaticResource BatchAct}" Content="今天 18:00" Tag="today18" Click="TodoDueQuickClick"/>
+                                    <Button Style="{StaticResource BatchAct}" Content="明天 09:00" Tag="tomorrow9" Click="TodoDueQuickClick"/>
+                                    <Button Style="{StaticResource BatchAct}" Content="+1 小时" Tag="plus1h" Click="TodoDueQuickClick"/>
+                                    <Button Style="{StaticResource BatchAct}" Content="清除" Tag="clear" Click="TodoDueQuickClick"
+                                            ToolTip="清除截止时间（不再着色与提醒）"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource BatchAct}" Content="取消" Click="TodoEditCancel"/>
+                                    <Button Click="TodoEditSave" Cursor="Hand" Focusable="False" ToolTip="保存修改">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="b" CornerRadius="8" Background="{StaticResource Accent}" Padding="11,3">
+                                                    <TextBlock Text="保存" FontSize="10.5" Foreground="#FFF7F5EF"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="b" Property="Background" Value="#FFA93A1B"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 搜索(实时过滤:内容/人员/分类/标签);热力视图下让位 -->
+                    <Grid x:Name="TodoSearchRow" Grid.Row="2" Margin="0,0,0,8">
+                        <Border Style="{StaticResource FieldShell}" Height="28">
+                            <TextBox x:Name="TodoSearch" VerticalContentAlignment="Center" BorderThickness="0"
+                                     Background="Transparent" FontSize="11.5"
+                                     Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                     TextChanged="TodoSearchChanged" KeyDown="TodoSearchKeyDown"/>
+                        </Border>
+                        <TextBlock Text="搜索内容 / 人员 / 分类…（Esc 清空）" IsHitTestVisible="False" FontSize="10.5"
+                                   Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=TodoSearch}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                     </Grid>
 
-                    <!-- 筛选:当日 / 当周 / 待完成 / 已完成(单选,点选即过滤) -->
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8">
+                    <!-- 筛选:当日 / 当周 / 待完成 / 已完成 / 已隐藏(单选,点选即过滤) -->
+                    <StackPanel x:Name="TodoFilterBar" Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,8">
                         <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter" IsChecked="True"
                                      Tag="All" Content="全部" Click="TodoFilterClick" ToolTip="全部待办"/>
                         <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
@@ -871,83 +1241,640 @@
                         <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
                                      Tag="Week" Content="当周" Click="TodoFilterClick" ToolTip="本周添加的"/>
                         <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
-                                     Tag="Open" Content="待完成" Click="TodoFilterClick" ToolTip="未完成"/>
+                                     Tag="Ready" Content="接下来" Click="TodoFilterClick" ToolTip="只看现在能做的（NextTodo 的“接下来”）"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
+                                     Tag="Open" Content="待完成" Click="TodoFilterClick" ToolTip="未完成（含等待中）"/>
                         <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
                                      Tag="Done" Content="已完成" Click="TodoFilterClick" ToolTip="已完成"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoFilter"
+                                     Tag="Hidden" Content="已隐藏" Click="TodoFilterClick"
+                                     ToolTip="只看已隐藏的已完成条目（行尾一键恢复）"/>
                     </StackPanel>
 
-                    <!-- 列表(勾选完成,× 删除;条目下方带创建时间) -->
-                    <Grid Grid.Row="3">
-                        <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
+                    <!-- 批量操作栏(批量模式才显示):隐藏只针对已完成,恢复针对已隐藏 -->
+                    <StackPanel x:Name="TodoBatchBar" Grid.Row="4" Orientation="Horizontal" Margin="0,0,0,8"
+                                Visibility="Collapsed">
+                        <TextBlock x:Name="TodoSelCount" Text="已选 0" FontSize="10.5"
+                                   Foreground="{StaticResource TextSub}" VerticalAlignment="Center" Margin="2,0,8,0"/>
+                        <Button Style="{StaticResource BatchAct}" Content="全选" Click="TodoSelectAllClick"
+                                ToolTip="全选当前视图 / 再点清空选择"/>
+                        <Button x:Name="BtnHideSel" Style="{StaticResource BatchAct}" Content="隐藏所选" Click="TodoHideSelClick"
+                                ToolTip="隐藏所选的已完成条目（随时可恢复）"/>
+                        <Button x:Name="BtnUnhideSel" Style="{StaticResource BatchAct}" Content="恢复隐藏" Click="TodoUnhideSelClick"
+                                ToolTip="把所选的已隐藏条目恢复到常规视图"/>
+                        <Button x:Name="BtnDeleteSel" Style="{StaticResource BatchAct}" Content="删除所选" Click="TodoDeleteSelClick"
+                                ToolTip="删除所选（Ctrl+Z 撤销）"/>
+                    </StackPanel>
+
+                    <!-- 当日钻取横幅(热力格点击后):提示正在看哪天的完成,可返回热力或清除 -->
+                    <Border x:Name="TodoDayBanner" Grid.Row="4" Visibility="Collapsed" Margin="0,0,0,8"
+                            CornerRadius="8" Background="#0DC04522" BorderBrush="#33C04522" BorderThickness="1"
+                            Padding="8,4">
+                        <Grid>
+                            <TextBlock x:Name="TodoDayBannerText" Text="" FontSize="10.5"
+                                       Foreground="{StaticResource Accent}" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Style="{StaticResource BatchAct}" Content="返回热力" Click="TodoDayBackClick"/>
+                                <Button Style="{StaticResource BatchAct}" Content="清除" Click="TodoDayClearClick"
+                                        ToolTip="清除当日筛选，回到全部待办"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- 列表(勾选完成,× 删除;条目下方带创建时间);热力视图下整块让位 -->
+                    <Grid Grid.Row="5">
+                        <ScrollViewer x:Name="TodoScroll" MaxHeight="460" VerticalScrollBarVisibility="Auto">
                             <ScrollViewer.Resources>
                                 <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScroll}"/>
                             </ScrollViewer.Resources>
                             <ItemsControl x:Name="TodoList">
+                                <!-- NextTodo 式状态看板:接下来 / 等待中 / 已完成,而不是一屏平铺。 -->
+                                <ItemsControl.GroupStyle>
+                                    <GroupStyle>
+                                        <GroupStyle.ContainerStyle>
+                                            <Style TargetType="GroupItem">
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="GroupItem">
+                                                            <StackPanel>
+                                                                <ContentPresenter Content="{TemplateBinding Content}"
+                                                                                  ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                                                                <ItemsPresenter/>
+                                                            </StackPanel>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </GroupStyle.ContainerStyle>
+                                        <GroupStyle.HeaderTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="2,9,4,5">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="section" Text="{Binding Name}" FontSize="11"
+                                                               FontWeight="SemiBold" Foreground="{StaticResource TextSub}"
+                                                               VerticalAlignment="Center"/>
+                                                    <Border x:Name="count" Grid.Column="1" Margin="6,0,0,0" Padding="6,1"
+                                                            CornerRadius="7" Background="#0F000000" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding ItemCount}" FontSize="9"
+                                                                   Foreground="{StaticResource TextSub}"/>
+                                                    </Border>
+                                                    <Rectangle Grid.Column="2" Height="1" Margin="9,0,0,0"
+                                                               Fill="{StaticResource Hairline}" VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding Name}" Value="接下来">
+                                                        <Setter TargetName="section" Property="Foreground" Value="{StaticResource Accent}"/>
+                                                        <Setter TargetName="count" Property="Background" Value="{StaticResource AccentSoft}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Name}" Value="已完成">
+                                                        <Setter TargetName="section" Property="Foreground" Value="{StaticResource TextFaint}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Name}" Value="已隐藏">
+                                                        <Setter TargetName="section" Property="Foreground" Value="{StaticResource TextFaint}"/>
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </GroupStyle.HeaderTemplate>
+                                    </GroupStyle>
+                                </ItemsControl.GroupStyle>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Grid Margin="0,0,0,6">
                                             <Button Click="TodoToggleClick" Tag="{Binding}" Cursor="Hand"
-                                                    Focusable="False" ToolTip="点击切换完成状态">
+                                                    Focusable="False" ToolTip="点击关闭 / 重新打开 · 批量模式下点击选择">
                                                 <Button.Template>
                                                     <ControlTemplate TargetType="Button">
-                                                        <Border x:Name="tb" CornerRadius="8" Background="#0A000000"
-                                                                BorderBrush="{StaticResource Hairline}" BorderThickness="1"
-                                                                Padding="8,5">
-                                                            <StackPanel>
-                                                                <StackPanel Orientation="Horizontal">
-                                                                    <Border x:Name="box" Width="15" Height="15" CornerRadius="4"
-                                                                            BorderBrush="#99C04522" BorderThickness="1.2"
-                                                                            Background="Transparent" VerticalAlignment="Center"/>
-                                                                    <TextBlock x:Name="tt" Text="{Binding Text}" FontSize="12"
-                                                                               Foreground="{StaticResource TextMain}" TextWrapping="Wrap"
-                                                                               MaxHeight="52" TextTrimming="CharacterEllipsis"
-                                                                               Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                                        <Grid>
+                                                            <Border x:Name="tb" CornerRadius="9" Background="#0A000000"
+                                                                    BorderBrush="{StaticResource Hairline}" BorderThickness="1"
+                                                                    Padding="12,7,84,7" MinHeight="48">
+                                                                <StackPanel>
+                                                                    <StackPanel Orientation="Horizontal">
+                                                                        <!-- 批量选择框(仅批量模式显示) -->
+                                                                        <Border x:Name="selBox" Width="15" Height="15" CornerRadius="4"
+                                                                                BorderBrush="#99C04522" BorderThickness="1.2"
+                                                                                Background="Transparent" VerticalAlignment="Center"
+                                                                                Margin="0,0,7,0" Visibility="Collapsed">
+                                                                            <TextBlock x:Name="selCheck" Text="✓" FontSize="9" FontWeight="Bold"
+                                                                                       Foreground="#FFF7F5EF" HorizontalAlignment="Center"
+                                                                                       VerticalAlignment="Center" Visibility="Collapsed"/>
+                                                                        </Border>
+                                                                        <Border x:Name="box" Width="16" Height="16" CornerRadius="8"
+                                                                                BorderBrush="#99C04522" BorderThickness="1.2"
+                                                                                Background="Transparent" VerticalAlignment="Center">
+                                                                            <TextBlock x:Name="check" Text="✓" FontSize="10" FontWeight="Bold"
+                                                                                       Foreground="#FFF7F5EF" HorizontalAlignment="Center"
+                                                                                       VerticalAlignment="Center" Visibility="Collapsed"/>
+                                                                        </Border>
+                                                                        <TextBlock x:Name="tt" Text="{Binding Text}" FontSize="12.5"
+                                                                                   Foreground="{StaticResource TextMain}" TextWrapping="Wrap"
+                                                                                   MaxHeight="90" TextTrimming="CharacterEllipsis"
+                                                                                   Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                                                    </StackPanel>
+                                                                    <!-- 副文本:等待 N 项前置 / 完成解锁 N / 创建时间 -->
+                                                                    <TextBlock Text="{Binding MetaText}" FontSize="9.5"
+                                                                               Foreground="{StaticResource TextFaint}" Margin="23,2,0,0"/>
+                                                                    <!-- 截止 / 人员 / 关闭分类徽章行 -->
+                                                                    <WrapPanel Margin="23,3,0,0">
+                                                                        <Border x:Name="dueBadge" CornerRadius="6" Padding="5,1"
+                                                                                Background="#0A000000" Margin="0,0,6,0" Visibility="Collapsed">
+                                                                            <StackPanel Orientation="Horizontal">
+                                                                                <TextBlock x:Name="dueIco" Text="&#xE823;" FontFamily="Segoe MDL2 Assets"
+                                                                                           FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                                                           VerticalAlignment="Center"/>
+                                                                                <TextBlock x:Name="dueTxt" Text="{Binding DueText}" FontSize="9.5"
+                                                                                           Foreground="{StaticResource TextFaint}" Margin="3,0,0,0"/>
+                                                                            </StackPanel>
+                                                                        </Border>
+                                                                        <TextBlock x:Name="ppl" Text="{Binding PeopleText}" FontSize="9.5"
+                                                                                   Foreground="{StaticResource TextFaint}" Margin="0,0,6,0"
+                                                                                   VerticalAlignment="Center" Visibility="Collapsed"/>
+                                                                        <Border x:Name="tagB" CornerRadius="6" Padding="5,1"
+                                                                                Background="#0A000000" Visibility="Collapsed">
+                                                                            <TextBlock x:Name="tagT" Text="{Binding CloseTag}" FontSize="9.5"
+                                                                                       Foreground="{StaticResource TextSub}"/>
+                                                                        </Border>
+                                                                        <!-- 短语标签芯片(只读展示;点选/删除在添加区与编辑卡) -->
+                                                                        <ItemsControl x:Name="tagsIc" ItemsSource="{Binding Tags}" Visibility="Collapsed">
+                                                                            <ItemsControl.ItemsPanel>
+                                                                                <ItemsPanelTemplate>
+                                                                                    <WrapPanel/>
+                                                                                </ItemsPanelTemplate>
+                                                                            </ItemsControl.ItemsPanel>
+                                                                            <ItemsControl.ItemTemplate>
+                                                                                <DataTemplate>
+                                                                                    <Border CornerRadius="6" Padding="5,1" Background="#0A000000"
+                                                                                            Margin="0,0,4,2">
+                                                                                        <TextBlock Text="{Binding}" FontSize="9.5"
+                                                                                                   Foreground="{StaticResource TextSub}"/>
+                                                                                    </Border>
+                                                                                </DataTemplate>
+                                                                            </ItemsControl.ItemTemplate>
+                                                                        </ItemsControl>
+                                                                    </WrapPanel>
                                                                 </StackPanel>
-                                                                <!-- 创建时间:添加时自动记录,当日/当周筛选的依据 -->
-                                                                <TextBlock Text="{Binding CreatedText}" FontSize="9.5"
-                                                                           Foreground="{StaticResource TextFaint}" Margin="23,2,0,0"/>
-                                                            </StackPanel>
-                                                        </Border>
+                                                            </Border>
+                                                            <!-- 左侧截止色条:宽裕绿 / 临近琥珀 / 逾期红(在模板内才能被触发器着色) -->
+                                                            <Border x:Name="dueStrip" Width="3" CornerRadius="1.5"
+                                                                    HorizontalAlignment="Left" Margin="1,7,0,7"
+                                                                    Background="Transparent" IsHitTestVisible="False"/>
+                                                        </Grid>
                                                         <ControlTemplate.Triggers>
-                                                            <DataTrigger Binding="{Binding Done}" Value="True">
-                                                                <Setter TargetName="tt" Property="Foreground" Value="{StaticResource TextFaint}"/>
-                                                                <Setter TargetName="tt" Property="TextDecorations" Value="Strikethrough"/>
-                                                                <Setter TargetName="box" Property="Background" Value="#FFC04522"/>
+                                                            <!-- 截止色阶(先于 Done:完成后统一置灰解除紧迫感) -->
+                                                            <DataTrigger Binding="{Binding DueLevel}" Value="1">
+                                                                <Setter TargetName="dueStrip" Property="Background" Value="#FF3A7D5C"/>
+                                                                <Setter TargetName="dueBadge" Property="Background" Value="#1A3A7D5C"/>
+                                                                <Setter TargetName="dueTxt" Property="Foreground" Value="#FF2F6B4F"/>
+                                                                <Setter TargetName="dueIco" Property="Foreground" Value="#FF2F6B4F"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding DueLevel}" Value="2">
+                                                                <Setter TargetName="dueStrip" Property="Background" Value="#FFB7791F"/>
+                                                                <Setter TargetName="dueBadge" Property="Background" Value="#1AB7791F"/>
+                                                                <Setter TargetName="dueTxt" Property="Foreground" Value="#FF8F6210"/>
+                                                                <Setter TargetName="dueIco" Property="Foreground" Value="#FF8F6210"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding DueLevel}" Value="3">
+                                                                <Setter TargetName="dueStrip" Property="Background" Value="#FFAD2B2B"/>
+                                                                <Setter TargetName="dueBadge" Property="Background" Value="#1AAD2B2B"/>
+                                                                <Setter TargetName="dueTxt" Property="Foreground" Value="#FFAD2B2B"/>
+                                                                <Setter TargetName="dueIco" Property="Foreground" Value="#FFAD2B2B"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding HasDue}" Value="True">
+                                                                <Setter TargetName="dueBadge" Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding HasPeople}" Value="True">
+                                                                <Setter TargetName="ppl" Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding HasTag}" Value="True">
+                                                                <Setter TargetName="tagB" Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding HasTags}" Value="True">
+                                                                <Setter TargetName="tagsIc" Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                            <!-- 关闭分类色:运维绿 / 运营琥珀 / 开发蓝 -->
+                                                            <DataTrigger Binding="{Binding CloseTag}" Value="开发">
+                                                                <Setter TargetName="tagB" Property="Background" Value="#1A2B6CB0"/>
+                                                                <Setter TargetName="tagT" Property="Foreground" Value="#FF2B6CB0"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding CloseTag}" Value="运维">
+                                                                <Setter TargetName="tagB" Property="Background" Value="#1A2F7D4F"/>
+                                                                <Setter TargetName="tagT" Property="Foreground" Value="#FF2F7D4F"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding CloseTag}" Value="运营">
+                                                                <Setter TargetName="tagB" Property="Background" Value="#1AB7791F"/>
+                                                                <Setter TargetName="tagT" Property="Foreground" Value="#FF8F6210"/>
                                                             </DataTrigger>
                                                             <Trigger Property="IsMouseOver" Value="True">
                                                                 <Setter TargetName="tb" Property="Background" Value="#16C04522"/>
                                                                 <Setter TargetName="tb" Property="BorderBrush" Value="#59C04522"/>
                                                             </Trigger>
+                                                            <DataTrigger Binding="{Binding Done}" Value="True">
+                                                                <Setter TargetName="tt" Property="Foreground" Value="{StaticResource TextFaint}"/>
+                                                                <Setter TargetName="tt" Property="TextDecorations" Value="Strikethrough"/>
+                                                                <Setter TargetName="box" Property="Background" Value="#FFC04522"/>
+                                                                <Setter TargetName="check" Property="Visibility" Value="Visible"/>
+                                                                <Setter TargetName="dueStrip" Property="Background" Value="#33000000"/>
+                                                                <Setter TargetName="dueBadge" Property="Background" Value="#0A000000"/>
+                                                                <Setter TargetName="dueTxt" Property="Foreground" Value="{StaticResource TextFaint}"/>
+                                                                <Setter TargetName="dueIco" Property="Foreground" Value="{StaticResource TextFaint}"/>
+                                                                <!-- 行尾多一枚隐藏钮:右侧留白加宽 -->
+                                                                <Setter TargetName="tb" Property="Padding" Value="12,7,104,7"/>
+                                                            </DataTrigger>
+                                                            <!-- 已隐藏行:隐藏钮让位给恢复钮,留白同宽 -->
+                                                            <DataTrigger Binding="{Binding Hidden}" Value="True">
+                                                                <Setter TargetName="tb" Property="Padding" Value="12,7,104,7"/>
+                                                            </DataTrigger>
+                                                            <!-- 等待前置的项置灰(NextTodo"等待中"):不算入当前可做,但仍在列表里可见 -->
+                                                            <DataTrigger Binding="{Binding IsWaiting}" Value="True">
+                                                                <Setter TargetName="tt" Property="Foreground" Value="{StaticResource TextFaint}"/>
+                                                                <Setter TargetName="box" Property="BorderBrush" Value="#55C04522"/>
+                                                                <Setter TargetName="tb" Property="Background" Value="Transparent"/>
+                                                            </DataTrigger>
+                                                            <!-- 批量模式:选择框登场,行尾操作收起,右侧留白收回;
+                                                                 原完成圆钮让位(点击语义已是选择,双勾冗余) -->
+                                                            <DataTrigger Binding="{Binding BatchMode}" Value="True">
+                                                                <Setter TargetName="selBox" Property="Visibility" Value="Visible"/>
+                                                                <Setter TargetName="box" Property="Visibility" Value="Collapsed"/>
+                                                                <Setter TargetName="tb" Property="Padding" Value="9,7,9,7"/>
+                                                            </DataTrigger>
+                                                            <!-- 选中态最后:盖过悬停/等待底色,选择反馈始终可见 -->
+                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                <Setter TargetName="selBox" Property="Background" Value="#FFC04522"/>
+                                                                <Setter TargetName="selBox" Property="BorderBrush" Value="#FFC04522"/>
+                                                                <Setter TargetName="selCheck" Property="Visibility" Value="Visible"/>
+                                                                <Setter TargetName="tb" Property="Background" Value="#16C04522"/>
+                                                                <Setter TargetName="tb" Property="BorderBrush" Value="#59C04522"/>
+                                                            </DataTrigger>
                                                         </ControlTemplate.Triggers>
                                                     </ControlTemplate>
                                                 </Button.Template>
                                             </Button>
-                                            <Button Click="TodoRemoveClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
-                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-4,0"
-                                                    Width="18" Height="18" ToolTip="删除">
-                                                <Button.Template>
-                                                    <ControlTemplate TargetType="Button">
-                                                        <Border Background="#E6F7F5EF" CornerRadius="9">
-                                                            <TextBlock x:Name="x" Text="&#xE711;" FontFamily="Segoe MDL2 Assets"
-                                                                       FontSize="8" Foreground="#FF98917F"
-                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                        </Border>
-                                                        <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsMouseOver" Value="True">
-                                                                <Setter TargetName="x" Property="Foreground" Value="{StaticResource Danger}"/>
-                                                            </Trigger>
-                                                        </ControlTemplate.Triggers>
-                                                    </ControlTemplate>
-                                                </Button.Template>
-                                            </Button>
+                                            <!-- 行尾操作:隐藏/恢复(已完成/已隐藏行) + 编辑 + 链接钮 + 删除钮 -->
+                                            <StackPanel x:Name="actions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,5,0">
+                                                <Button x:Name="hideBtn" Click="TodoHideRowClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
+                                                        Width="22" Height="22" Margin="0,0,3,0" Visibility="Collapsed"
+                                                        ToolTip="隐藏这条已完成待办（「已隐藏」筛选 / 批量模式可恢复）">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border Background="#E6F7F5EF" CornerRadius="9">
+                                                                <TextBlock x:Name="hy" Text="隐" FontSize="8.5" Foreground="#FF98917F"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="hy" Property="Foreground" Value="{StaticResource Accent}"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                </Button>
+                                                <Button x:Name="unhideBtn" Click="TodoUnhideRowClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
+                                                        Width="22" Height="22" Margin="0,0,3,0" Visibility="Collapsed"
+                                                        ToolTip="恢复隐藏：回到常规视图">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border Background="#E6F7F5EF" CornerRadius="9">
+                                                                <TextBlock x:Name="uy" Text="显" FontSize="8.5" Foreground="#FF98917F"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="uy" Property="Foreground" Value="{StaticResource Accent}"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                </Button>
+                                                <Button Click="TodoEditClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
+                                                        Width="22" Height="22" Margin="0,0,3,0"
+                                                        ToolTip="编辑：内容 / 截止时间 / 相关人员">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border Background="#E6F7F5EF" CornerRadius="9">
+                                                                <TextBlock x:Name="ed" Text="&#xE70F;" FontFamily="Segoe MDL2 Assets"
+                                                                           FontSize="8" Foreground="#FF98917F"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="ed" Property="Foreground" Value="{StaticResource Accent}"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                </Button>
+                                                <Button Click="TodoLinkClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
+                                                        Width="22" Height="22" Margin="0,0,3,0"
+                                                        ToolTip="设置前置：完成后才能做本条（点后选另一条，重复点拆除）">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border Background="#E6F7F5EF" CornerRadius="9">
+                                                                <TextBlock x:Name="lk" Text="&#xE71B;" FontFamily="Segoe MDL2 Assets"
+                                                                           FontSize="8" Foreground="#FF98917F"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="lk" Property="Foreground" Value="{StaticResource Accent}"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                </Button>
+                                                <Button Click="TodoRemoveClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
+                                                        Width="22" Height="22" ToolTip="删除（Ctrl+Z 撤销）">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border Background="#E6F7F5EF" CornerRadius="9">
+                                                                <TextBlock x:Name="x" Text="&#xE711;" FontFamily="Segoe MDL2 Assets"
+                                                                           FontSize="8" Foreground="#FF98917F"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="x" Property="Foreground" Value="{StaticResource Danger}"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                </Button>
+                                            </StackPanel>
                                         </Grid>
+                                        <DataTemplate.Triggers>
+                                            <!-- 已完成行:一键隐藏入口常显(不藏悬停里,保证发现性) -->
+                                            <DataTrigger Binding="{Binding Done}" Value="True">
+                                                <Setter TargetName="hideBtn" Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                            <!-- 已隐藏行:隐藏钮让位给恢复钮 -->
+                                            <DataTrigger Binding="{Binding Hidden}" Value="True">
+                                                <Setter TargetName="hideBtn" Property="Visibility" Value="Collapsed"/>
+                                                <Setter TargetName="unhideBtn" Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                            <!-- 批量模式下行尾操作让位给选择框(元素在模板外层,只能在此级触发) -->
+                                            <DataTrigger Binding="{Binding BatchMode}" Value="True">
+                                                <Setter TargetName="actions" Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </ScrollViewer>
+                        <!-- 完成热力图视图:活跃度统计 + 每日/每周/累计三态 + 月轴 + 色阶图例;
+                             格子的绘制/悬停/点击钻取在 vm.cs BuildHeat 里按实际宽度布局 -->
+                        <StackPanel x:Name="HeatHost" Visibility="Collapsed">
+                            <Border CornerRadius="9" Background="#0A000000" Padding="10,7" Margin="0,0,0,8">
+                                <UniformGrid Columns="5">
+                                    <StackPanel>
+                                        <TextBlock x:Name="HeatStatTotal" Text="0" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextMain}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="累计完成" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                   HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock x:Name="HeatStatPeak" Text="0" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextMain}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="峰值单日" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                   HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock x:Name="HeatStatActive" Text="0" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextMain}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="活跃天数" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                   HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock x:Name="HeatStatCur" Text="0 天" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Accent}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="当前连续" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                   HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock x:Name="HeatStatLong" Text="0 天" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextMain}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="最长连续" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                   HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                </UniformGrid>
+                            </Border>
+                            <Border CornerRadius="9" Background="#0A000000" Padding="10,8">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,7">
+                                        <TextBlock Text="完成活动" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextSub}" VerticalAlignment="Center"/>
+                                        <StackPanel x:Name="HeatModeBar" Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <RadioButton Style="{StaticResource FilterChip}" GroupName="HeatMode" IsChecked="True"
+                                                         Tag="Day" Content="每日" Click="HeatModeClick"/>
+                                            <RadioButton Style="{StaticResource FilterChip}" GroupName="HeatMode"
+                                                         Tag="Week" Content="每周" Click="HeatModeClick" Margin="4,0,0,0"/>
+                                            <RadioButton Style="{StaticResource FilterChip}" GroupName="HeatMode"
+                                                         Tag="Cum" Content="累计" Click="HeatModeClick" Margin="4,0,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid x:Name="HeatPlotHost" Height="84">
+                                        <Canvas x:Name="HeatCanvas" Background="Transparent"/>
+                                    </Grid>
+                                    <Grid Margin="0,5,0,0">
+                                        <TextBlock x:Name="HeatRangeLabel" Text="" FontSize="8.5"
+                                                   Foreground="{StaticResource TextFaint}" VerticalAlignment="Center"/>
+                                        <StackPanel x:Name="HeatLegendHost" Orientation="Horizontal" HorizontalAlignment="Right"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock Text="少" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                       VerticalAlignment="Center"/>
+                                            <StackPanel x:Name="HeatLegendBoxes" Orientation="Horizontal" Margin="4,0"/>
+                                            <TextBlock Text="多" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                       VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <!-- 周报视图:本周完成统计 + 分类清单 + AI 生成结果;清单由 vm.cs BuildReport 按分类构建 -->
+                        <StackPanel x:Name="ReportHost" Visibility="Collapsed">
+                            <Border CornerRadius="9" Background="#0A000000" Padding="10,7" Margin="0,0,0,8">
+                                <UniformGrid Columns="4">
+                                    <StackPanel>
+                                        <TextBlock x:Name="ReportStatTotal" Text="0" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextMain}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="本周完成" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                   HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock x:Name="ReportStatOps" Text="0" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="#FF2F7D4F" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="运维" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                   HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock x:Name="ReportStatBiz" Text="0" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="#FF8F6210" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="运营" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                   HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock x:Name="ReportStatDev" Text="0" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="#FF2B6CB0" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="开发" FontSize="8.5" Foreground="{StaticResource TextFaint}"
+                                                   HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                </UniformGrid>
+                            </Border>
+                            <Border CornerRadius="9" Background="#0A000000" Padding="10,8" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,6">
+                                        <TextBlock x:Name="ReportRangeLabel" Text="" FontSize="10.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextSub}" VerticalAlignment="Center"/>
+                                        <Button x:Name="BtnReportAiSet" Click="ReportAiSetClick" Cursor="Hand" Focusable="False"
+                                                HorizontalAlignment="Right" ToolTip="周报 AI 设置：Endpoint / 模型 / API Key">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="b" Background="Transparent" CornerRadius="5" Padding="5,3">
+                                                        <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+                                                                   Foreground="{StaticResource TextSub}"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="b" Property="Background" Value="#12000000"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                    </Grid>
+                                    <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto">
+                                        <ScrollViewer.Resources>
+                                            <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScroll}"/>
+                                        </ScrollViewer.Resources>
+                                        <StackPanel x:Name="ReportItems"/>
+                                    </ScrollViewer>
+                                    <TextBlock x:Name="ReportEmptyHint" Text="本周还没有完成的待办" FontSize="10.5"
+                                               Foreground="{StaticResource TextFaint}" HorizontalAlignment="Center"
+                                               Margin="0,10,0,6" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Border>
+                            <!-- AI 生成动作行:生成/复制 + 齿轮设置;提示文案在下方单独一行 -->
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <Button x:Name="BtnReportGen" Click="ReportGenClick" Cursor="Hand" Focusable="False"
+                                        ToolTip="把本周完成清单交给 AI 汇总成周报">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="b" CornerRadius="7" Background="{StaticResource Accent}" Padding="12,4">
+                                                <TextBlock x:Name="gt" Text="AI 生成周报" FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="#FFF7F5EF"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="b" Property="Opacity" Value="0.85"/>
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter TargetName="b" Property="Opacity" Value="0.5"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                                <Button x:Name="BtnReportCopy" Style="{StaticResource BatchAct}" Content="复制周报"
+                                        Click="ReportCopyClick" Margin="6,0,0,0" Visibility="Collapsed"
+                                        ToolTip="复制周报全文到剪贴板"/>
+                            </StackPanel>
+                            <TextBlock x:Name="ReportHint" FontSize="9.5" Foreground="{StaticResource TextSub}"
+                                       TextWrapping="Wrap" Margin="2,0,0,6" Visibility="Collapsed"/>
+                            <Border x:Name="ReportResultHost" CornerRadius="9" Background="#0A000000" Padding="10,8"
+                                    Visibility="Collapsed">
+                                <TextBox x:Name="ReportText" IsReadOnly="True" IsReadOnlyCaretVisible="True"
+                                         TextWrapping="Wrap" MaxHeight="220" BorderThickness="0" Background="Transparent"
+                                         FontSize="11.5" Foreground="{StaticResource TextMain}"
+                                         VerticalScrollBarVisibility="Auto"/>
+                            </Border>
+                        </StackPanel>
                         <TextBlock x:Name="TodoEmptyHint" Text="没有待办 — 添加一条开始" FontSize="11"
                                    Foreground="{StaticResource TextFaint}" HorizontalAlignment="Center"
                                    Margin="0,20,0,12" Visibility="Collapsed"/>
+                    </Grid>
+
+                    <!-- 关闭分类弹层:勾选未完成条目前必选 运维/运营/开发(蒙层拦截列表点击) -->
+                    <Grid x:Name="CloseTagPicker" Grid.RowSpan="6" Visibility="Collapsed" Background="#D9F7F5EF">
+                        <Border Width="308" CornerRadius="12" Background="#FFF7F5EF"
+                                BorderBrush="#4DC04522" BorderThickness="1" Padding="16,14"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Border.Effect>
+                                <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="5" Opacity="0.22" Direction="270"/>
+                            </Border.Effect>
+                            <StackPanel>
+                                <TextBlock Text="关闭前，选个归属" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextMain}"/>
+                                <TextBlock x:Name="TodoCloseText" Text="" FontSize="11"
+                                           Foreground="{StaticResource TextSub}" TextWrapping="Wrap"
+                                           MaxHeight="40" TextTrimming="CharacterEllipsis" Margin="0,6,0,0"/>
+                                <TextBlock Text="这条待办属于（三选一，必选）" FontSize="10"
+                                           Foreground="{StaticResource TextFaint}" Margin="0,10,0,7"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Click="CloseTagPick" Tag="运维" Cursor="Hand" Focusable="False" Margin="0,0,7,0">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="b" CornerRadius="9" Background="#1A2F7D4F"
+                                                        BorderBrush="#4D2F7D4F" BorderThickness="1" Padding="16,7">
+                                                    <TextBlock Text="运维" FontSize="12" FontWeight="SemiBold" Foreground="#FF2F7D4F"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="b" Property="Background" Value="#332F7D4F"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                    <Button Click="CloseTagPick" Tag="运营" Cursor="Hand" Focusable="False" Margin="0,0,7,0">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="b" CornerRadius="9" Background="#1AB7791F"
+                                                        BorderBrush="#4DB7791F" BorderThickness="1" Padding="16,7">
+                                                    <TextBlock Text="运营" FontSize="12" FontWeight="SemiBold" Foreground="#FF8F6210"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="b" Property="Background" Value="#33B7791F"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                    <Button Click="CloseTagPick" Tag="开发" Cursor="Hand" Focusable="False">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="b" CornerRadius="9" Background="#1A2B6CB0"
+                                                        BorderBrush="#4D2B6CB0" BorderThickness="1" Padding="16,7">
+                                                    <TextBlock Text="开发" FontSize="12" FontWeight="SemiBold" Foreground="#FF2B6CB0"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="b" Property="Background" Value="#332B6CB0"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                </StackPanel>
+                                <Button Click="CloseTagCancel" Cursor="Hand" Focusable="False" HorizontalAlignment="Right"
+                                        Margin="0,10,0,0" ToolTip="不关闭，返回">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="b" Background="Transparent" CornerRadius="6" Padding="6,2">
+                                                <TextBlock Text="取消 (Esc)" FontSize="10.5" Foreground="{StaticResource TextFaint}"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="b" Property="Background" Value="#0F000000"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </Grid>
             </Border>
@@ -1043,10 +1970,11 @@
                         </TextBlock>
                     </Grid>
 
-                    <!-- 新增(回车添加) -->
-                    <Grid Grid.Row="2" Margin="0,0,0,9">
+                    <!-- 新增(回车添加;图片按钮挑图,也可在输入框 Ctrl+V 粘贴);编辑态让位 -->
+                    <Grid x:Name="QuickAddArea" Grid.Row="2" Margin="0,0,0,9">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <Grid>
@@ -1070,7 +1998,25 @@
                                 </TextBlock.Style>
                             </TextBlock>
                         </Grid>
-                        <Button Grid.Column="1" Click="QuickAddClick" Cursor="Hand" Margin="6,0,0,0" Focusable="False"
+                        <Button Grid.Column="1" Click="QuickImageClick" Cursor="Hand" Margin="6,0,0,0" Focusable="False"
+                                ToolTip="添加图片：选择图片文件，或在左侧输入框 Ctrl+V 直接粘贴">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="b" CornerRadius="7" Background="#0D000000"
+                                            BorderBrush="{StaticResource Hairline}" BorderThickness="1" Width="32" Height="32">
+                                        <TextBlock Text="&#xE8B9;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                                   Foreground="{StaticResource TextSub}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="b" Property="Background" Value="#1A000000"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                        <Button Grid.Column="2" Click="QuickAddClick" Cursor="Hand" Margin="6,0,0,0" Focusable="False"
                                 ToolTip="添加">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
@@ -1090,7 +2036,56 @@
                         </Button>
                     </Grid>
 
-                    <!-- 列表(点击复制,× 删除) -->
+                    <!-- 编辑卡(行尾铅笔唤出:文本/标题多行编辑;图片条目另可换图;与新增区同位互斥) -->
+                    <Border x:Name="QuickEditCard" Grid.Row="2" Visibility="Collapsed" Margin="0,0,0,9"
+                            CornerRadius="8" Background="#0D000000" BorderBrush="#33C04522" BorderThickness="1" Padding="8">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource FieldShell}">
+                                    <TextBox x:Name="QuickEditText" BorderThickness="0" Background="Transparent"
+                                             FontSize="12" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="80"
+                                             Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                             KeyDown="QuickEditKeyDown"/>
+                                </Border>
+                                <Button x:Name="QuickEditImageBtn" Grid.Column="1" Click="QuickEditImageClick" Cursor="Hand"
+                                        Margin="6,0,0,0" Focusable="False" Visibility="Collapsed"
+                                        ToolTip="替换图片内容：选择图片文件，或在左侧输入框 Ctrl+V 粘贴">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="b" CornerRadius="7" Background="#0D000000"
+                                                    BorderBrush="{StaticResource Hairline}" BorderThickness="1" Width="32" Height="32">
+                                                <TextBlock Text="&#xE8B9;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                                           Foreground="{StaticResource TextSub}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="b" Property="Background" Value="#1A000000"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </Grid>
+                            <Grid Margin="0,6,0,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Style="{StaticResource BatchAct}" Content="保存" Click="QuickEditSave"
+                                            ToolTip="Ctrl+Enter"/>
+                                    <Button Style="{StaticResource BatchAct}" Content="取消" Click="QuickEditCancel"
+                                            ToolTip="Esc"/>
+                                </StackPanel>
+                                <TextBlock x:Name="QuickEditHint" Text="" FontSize="10"
+                                           Foreground="{StaticResource Danger}" HorizontalAlignment="Right"
+                                           VerticalAlignment="Center"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 列表(点击复制文本/图片,铅笔编辑,× 删除) -->
                     <Grid Grid.Row="3">
                         <ScrollViewer MaxHeight="264" VerticalScrollBarVisibility="Auto">
                             <ScrollViewer.Resources>
@@ -1101,20 +2096,56 @@
                                     <DataTemplate>
                                         <Grid Margin="0,0,0,6">
                                             <Button Click="QuickCopyClick" Tag="{Binding}" Cursor="Hand"
-                                                    Focusable="False" ToolTip="点击复制到剪贴板">
+                                                    Focusable="False" ToolTip="点击复制到剪贴板(图片条目复制图)">
                                                 <Button.Template>
                                                     <ControlTemplate TargetType="Button">
                                                         <Border x:Name="qb" CornerRadius="8" Background="#0A000000"
                                                                 BorderBrush="{StaticResource Hairline}" BorderThickness="1"
                                                                 Padding="10,6">
-                                                            <TextBlock x:Name="qt" Text="{Binding Text}" FontSize="12"
-                                                                       Foreground="{StaticResource TextMain}" TextWrapping="Wrap"
-                                                                       MaxHeight="56" TextTrimming="CharacterEllipsis"/>
+                                                            <Grid>
+                                                                <!-- 文本条目 -->
+                                                                <TextBlock x:Name="qt" Text="{Binding Text}" FontSize="12"
+                                                                           Foreground="{StaticResource TextMain}" TextWrapping="Wrap"
+                                                                           MaxHeight="56" TextTrimming="CharacterEllipsis"/>
+                                                                <!-- 图片条目:缩略图 + 标题小字 -->
+                                                                <StackPanel x:Name="qimg" Orientation="Horizontal" Visibility="Collapsed">
+                                                                    <Border CornerRadius="5" Background="#0D000000" Padding="2">
+                                                                        <Image Source="{Binding Thumb}" MaxHeight="52" MaxWidth="120"
+                                                                               Stretch="Uniform"/>
+                                                                    </Border>
+                                                                    <TextBlock Text="{Binding Text}" FontSize="11" MaxWidth="140"
+                                                                               Foreground="{StaticResource TextSub}"
+                                                                               VerticalAlignment="Center" Margin="8,0,0,0"
+                                                                               TextTrimming="CharacterEllipsis"/>
+                                                                </StackPanel>
+                                                            </Grid>
                                                         </Border>
                                                         <ControlTemplate.Triggers>
                                                             <Trigger Property="IsMouseOver" Value="True">
                                                                 <Setter TargetName="qb" Property="Background" Value="#16C04522"/>
                                                                 <Setter TargetName="qb" Property="BorderBrush" Value="#59C04522"/>
+                                                            </Trigger>
+                                                            <DataTrigger Binding="{Binding IsImage}" Value="True">
+                                                                <Setter TargetName="qt" Property="Visibility" Value="Collapsed"/>
+                                                                <Setter TargetName="qimg" Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                            <Button Click="QuickEditClick" Tag="{Binding}" Focusable="False" Cursor="Hand"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,16,0"
+                                                    Width="18" Height="18" ToolTip="编辑">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border Background="#E6F7F5EF" CornerRadius="9">
+                                                            <TextBlock x:Name="p" Text="&#xE70F;" FontFamily="Segoe MDL2 Assets"
+                                                                       FontSize="8" Foreground="#FF98917F"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="p" Property="Foreground" Value="{StaticResource Accent}"/>
                                                             </Trigger>
                                                         </ControlTemplate.Triggers>
                                                     </ControlTemplate>
@@ -1198,6 +2229,143 @@
                     <TextBlock Text="支持 1:30:00 / 1:30 / 90m / 45s / 1.5h；纯数字按分钟。回车确认，Esc 取消"
                                FontSize="10" Foreground="{StaticResource TextFaint}" Margin="1,6,0,0"
                                TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- ============ 待办到期提醒设置气泡(头部铃铛弹出) ============ -->
+        <Popup x:Name="RemindPopup" AllowsTransparency="True" StaysOpen="False"
+               Placement="Bottom" PopupAnimation="Fade">
+            <Border CornerRadius="10" Background="#F5F7F5EF" BorderBrush="#4DC04522" BorderThickness="1"
+                    Width="252" Padding="10" Margin="8">
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="4" Opacity="0.22" Direction="270"/>
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock Text="到期提醒" FontSize="10.5" Foreground="#FF98917F" Margin="1,0,0,3"/>
+                    <TextBlock Text="截止前多久在右下角弹窗；未设截止的待办不提醒"
+                               FontSize="10" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" Margin="1,0,0,7"/>
+                    <WrapPanel x:Name="RemindOpts">
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoRemindOpt" Margin="0,0,5,5"
+                                     Tag="0" Content="不提醒" Click="RemindOptClick"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoRemindOpt" Margin="0,0,5,5"
+                                     Tag="60" Content="1 小时" Click="RemindOptClick"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoRemindOpt" Margin="0,0,5,5"
+                                     Tag="1440" Content="1 天" Click="RemindOptClick"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoRemindOpt" Margin="0,0,5,5"
+                                     Tag="10080" Content="1 周" Click="RemindOptClick"/>
+                    </WrapPanel>
+                    <!-- 自定义:数字 + 单位芯片 + 应用;粒度 1 分钟,上限 2 周(Store 层校验) -->
+                    <TextBlock Text="自定义（1 分钟 ~ 2 周）" FontSize="9.5"
+                               Foreground="{StaticResource TextFaint}" Margin="1,4,0,3"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Margin="0,0,5,0">
+                            <Border Style="{StaticResource FieldShell}" Height="26">
+                                <TextBox x:Name="RemindCustomNum" VerticalContentAlignment="Center" BorderThickness="0"
+                                         Background="Transparent" FontSize="11.5"
+                                         Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                         KeyDown="RemindCustomKeyDown"/>
+                            </Border>
+                            <TextBlock Text="如 5 或 1.5" IsHitTestVisible="False" FontSize="10.5"
+                                       Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="11,0,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=RemindCustomNum}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <Button Grid.Column="1" Click="RemindCustomApply" Cursor="Hand" Focusable="False"
+                                ToolTip="按当前数字与单位生效">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="b" CornerRadius="7" Background="{StaticResource Accent}" Padding="12,4">
+                                        <TextBlock Text="应用" FontSize="10.5" FontWeight="SemiBold" Foreground="#FFF7F5EF"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="b" Property="Opacity" Value="0.85"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </Grid>
+                    <WrapPanel x:Name="RemindUnits" Margin="0,5,0,0">
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoRemindUnit" Margin="0,0,5,0"
+                                     Tag="1" Content="分钟" Click="RemindUnitClick"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoRemindUnit" Margin="0,0,5,0"
+                                     Tag="60" Content="小时" IsChecked="True" Click="RemindUnitClick"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoRemindUnit" Margin="0,0,5,0"
+                                     Tag="1440" Content="天" Click="RemindUnitClick"/>
+                        <RadioButton Style="{StaticResource FilterChip}" GroupName="TodoRemindUnit" Margin="0,0,5,0"
+                                     Tag="10080" Content="周" Click="RemindUnitClick"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="RemindCustomHint" FontSize="9.5" Foreground="#FFAD2B2B"
+                               TextWrapping="Wrap" Margin="1,4,0,0" Visibility="Collapsed"/>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- ============ 周报 AI 设置气泡(周报视图齿轮弹出) ============ -->
+        <Popup x:Name="AiSetPopup" AllowsTransparency="True" StaysOpen="False"
+               Placement="Bottom" PopupAnimation="Fade">
+            <Border CornerRadius="10" Background="#F5F7F5EF" BorderBrush="#4DC04522" BorderThickness="1"
+                    Width="280" Padding="10" Margin="8">
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="4" Opacity="0.22" Direction="270"/>
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock Text="周报 AI 设置" FontSize="10.5" Foreground="#FF98917F" Margin="1,0,0,3"/>
+                    <TextBlock Text="OpenAI 兼容接口；Key 仅保存在本机 config.json，不上传其他地方"
+                               FontSize="9.5" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" Margin="1,0,0,7"/>
+                    <TextBlock Text="Endpoint" FontSize="9.5" Foreground="{StaticResource TextFaint}" Margin="1,0,0,2"/>
+                    <Border Style="{StaticResource FieldShell}" Height="26">
+                        <TextBox x:Name="AiSetEndpoint" VerticalContentAlignment="Center" BorderThickness="0"
+                                 Background="Transparent" FontSize="11"
+                                 Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                 KeyDown="AiSetKeyDown"/>
+                    </Border>
+                    <TextBlock Text="模型" FontSize="9.5" Foreground="{StaticResource TextFaint}" Margin="1,6,0,2"/>
+                    <Border Style="{StaticResource FieldShell}" Height="26">
+                        <TextBox x:Name="AiSetModel" VerticalContentAlignment="Center" BorderThickness="0"
+                                 Background="Transparent" FontSize="11"
+                                 Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                 KeyDown="AiSetKeyDown"/>
+                    </Border>
+                    <TextBlock Text="API Key" FontSize="9.5" Foreground="{StaticResource TextFaint}" Margin="1,6,0,2"/>
+                    <Border Style="{StaticResource FieldShell}" Height="26">
+                        <PasswordBox x:Name="AiSetKey" VerticalContentAlignment="Center" BorderThickness="0"
+                                     Background="Transparent" FontSize="11"
+                                     Foreground="{StaticResource TextMain}" CaretBrush="{StaticResource Accent}"
+                                     KeyDown="AiSetKeyDown"/>
+                    </Border>
+                    <TextBlock x:Name="AiSetHint" FontSize="9.5" Foreground="#FFAD2B2B"
+                               TextWrapping="Wrap" Margin="1,4,0,0" Visibility="Collapsed"/>
+                    <Button Click="AiSetSave" Cursor="Hand" Focusable="False" HorizontalAlignment="Right"
+                            Margin="0,8,0,0" ToolTip="保存到本机配置">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="b" CornerRadius="7" Background="{StaticResource Accent}" Padding="12,4">
+                                    <TextBlock Text="保存" FontSize="10.5" FontWeight="SemiBold" Foreground="#FFF7F5EF"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="b" Property="Opacity" Value="0.85"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
                 </StackPanel>
             </Border>
         </Popup>

@@ -158,8 +158,15 @@ public sealed class RecordStore : IDisposable
             if (_debounce == null)
                 _debounce = new System.Threading.Timer(_ =>
                 {
-                    try { SaveNow(); } catch { /* 磁盘异常不致崩溃 */ }
-                    lock (_lock) { _debounce?.Dispose(); _debounce = null; }
+                    // SaveNow 与 Dispose 必须同锁原子:否则回调 SaveNow 完成后、拿锁
+                    // Dispose 前,别的线程 ScheduleSave 的 Change(400) 会被这里的
+                    // Dispose 作废——那次变更既没落盘也没有 timer 兜底,静默丢失到
+                    // 下次变更。(Monitor 同线程可重入,SaveNow 内部的 lock 不会自锁)
+                    lock (_lock)
+                    {
+                        try { SaveNow(); } catch { /* 磁盘异常不致崩溃 */ }
+                        _debounce?.Dispose(); _debounce = null;
+                    }
                     Changed?.Invoke();
                 }, null, 400, Timeout.Infinite);
             else
@@ -398,6 +405,39 @@ public sealed class RecordStore : IDisposable
         ScheduleSave();
         try { SaveConfig(); } catch { /* 历史写失败不影响记录 */ }
         return true;
+    }
+
+    /// <summary>待办标签常驻历史:用过的标签插队去重(最近在前,上限 12)。
+    /// 配置归本 Store 管(TodoStore 不碰 config.json),故与 TagHistory 同套路放这里。</summary>
+    public void RememberTodoTags(IEnumerable<string> tags)
+    {
+        var list = tags.Select(t => (t ?? "").Trim()).Where(t => t.Length > 0)
+            .Distinct(StringComparer.Ordinal).ToList();
+        if (list.Count == 0) return;
+        lock (_lock)
+        {
+            // 倒序插队:保持传入顺序在前(同批视为同时使用)
+            for (var i = list.Count - 1; i >= 0; i--)
+            {
+                Config.TodoTagHistory.RemoveAll(x => x == list[i]);
+                Config.TodoTagHistory.Insert(0, list[i]);
+            }
+            if (Config.TodoTagHistory.Count > 12)
+                Config.TodoTagHistory.RemoveRange(12, Config.TodoTagHistory.Count - 12);
+        }
+        try { SaveConfig(); } catch { /* 历史写失败不影响待办 */ }
+    }
+
+    /// <summary>删除一个待办常驻标签(× 芯片):仅移出常驻区,不动任何待办已带的标签;
+    /// 未来再用会重新收集(与 TagHistory 同口径,不做黑名单)。</summary>
+    public bool ForgetTodoTag(string tag)
+    {
+        var t = (tag ?? "").Trim();
+        if (t.Length == 0) return false;
+        bool removed;
+        lock (_lock) { removed = Config.TodoTagHistory.RemoveAll(x => x == t) > 0; }
+        if (removed) try { SaveConfig(); } catch { }
+        return removed;
     }
 
     /// <summary>删除一个短语标签。</summary>

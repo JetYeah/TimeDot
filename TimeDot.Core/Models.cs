@@ -112,4 +112,15 @@ public sealed class AppConfig
     public bool StartWithWindows { get; set; } = false;
     /// <summary>标签输入历史(最近在前,最多 50 个),供添加标签时按最近优先建议。</summary>
     public List<string> TagHistory { get; set; } = new();
+    /// <summary>待办标签常驻历史(最近在前,最多 12 个):用过的标签自动常驻供快捷点选;
+    /// × 删除即移出(未来再用重新收集,与 TagHistory 同口径)。</summary>
+    public List<string> TodoTagHistory { get; set; } = new();
+    /// <summary>待办到期提醒:截止前多少分钟右下角弹窗(0=关闭提醒;未设截止的待办永不提醒)。</summary>
+    public int TodoRemindMinutes { get; set; } = 30;
+    /// <summary>周报 AI 服务地址(OpenAI 兼容接口前缀,请求时拼 /chat/completions)。</summary>
+    public string AiEndpoint { get; set; } = "https://open.bigmodel.cn/api/coding/paas/v4";
+    /// <summary>周报 AI 模型名。</summary>
+    public string AiModel { get; set; } = "glm-5.3-flash";
+    /// <summary>周报 AI API Key:用户在设置气泡自行填写(空=未配置,不内置任何密钥)。</summary>
+    public string AiApiKey { get; set; } = "";
 }
